@@ -1,61 +1,72 @@
-// sw.js — service worker for Workout Tracker PWA
-// Strategy: cache-first for the shell, network-first nothing (we're offline-first).
-// Bump CACHE_VERSION on every deploy to invalidate old caches.
+// sw.js — offline shell for the Workout app.
+// Every deploy bumps VERSION; the new worker precaches the whole app, takes over,
+// and the page offers a reload. Strava, Health and anything off-site go straight
+// to the network. The sibling Erg Race app (./erg-race/) has its own worker.
 
-const CACHE_VERSION = "wt-v10";
+const VERSION = "wt-v2.0.0";
 const SHELL = [
-  "./",
-  "./index.html",
-  "./manifest.webmanifest",
-  "./icons/icon-192.png",
-  "./icons/icon-512.png",
-  "./icons/apple-touch-icon.png",
-  // Google Fonts (cached on first load)
-  "https://fonts.googleapis.com/css2?family=Anton&family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap",
+  "./", "./index.html", "./manifest.webmanifest", "./css/app.css",
+  "./icons/icon-192.png", "./icons/icon-512.png", "./icons/apple-touch-icon.png",
+  "./js/app.js", "./js/actions.js", "./js/analytics.js", "./js/audio.js", "./js/charts.js", "./js/data.js", "./js/db.js",
+  "./js/health.js", "./js/library.js", "./js/rest.js", "./js/store.js", "./js/strava.js", "./js/util.js",
+  "./js/plans/lift-plans.js", "./js/plans/run-plan.js",
+  "./js/views/coach.js", "./js/views/common.js", "./js/views/lift.js", "./js/views/log.js", "./js/views/plans.js",
+  "./js/views/quicklog.js", "./js/views/run.js", "./js/views/rundetail.js", "./js/views/session.js",
+  "./js/views/settings.js", "./js/views/stats.js", "./js/views/today.js",
 ];
+const FONTS_CSS = "https://fonts.googleapis.com/css2?family=Anton&family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap";
+const SCOPE = new URL("./", self.location).pathname;          // e.g. /workout/
+const INDEX = new URL("./index.html", self.location).href;
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(
-    caches.open(CACHE_VERSION).then((cache) =>
-      cache.addAll(SHELL).catch((err) => {
-        // Don't fail install if a CDN font URL is unreachable
-        console.warn("[sw] partial cache:", err);
-      })
-    ).then(() => self.skipWaiting())
-  );
+  event.waitUntil((async () => {
+    const cache = await caches.open(VERSION);
+    // The app files must all land, or the old version keeps running.
+    await cache.addAll(SHELL.map((u) => new Request(u, { cache: "reload" })));
+    try { await cache.add(new Request(FONTS_CSS, { mode: "no-cors" })); } catch { /* fonts are optional */ }
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener("activate", (event) => {
-  event.waitUntil(
-    caches.keys().then((names) =>
-      Promise.all(names.filter((n) => n !== CACHE_VERSION).map((n) => caches.delete(n)))
-    ).then(() => self.clients.claim())
-  );
+  event.waitUntil((async () => {
+    const names = await caches.keys();
+    // Only this app's caches (old "wt-v…" ones); leave the Erg Race cache alone.
+    await Promise.all(names.filter((n) => n.startsWith("wt-") && n !== VERSION).map((n) => caches.delete(n)));
+    await self.clients.claim();
+  })());
 });
 
 self.addEventListener("fetch", (event) => {
-  const { request } = event;
-  // Only cache GETs
-  if (request.method !== "GET") return;
+  const req = event.request;
+  if (req.method !== "GET") return;
+  const url = new URL(req.url);
+  const font = url.host === "fonts.googleapis.com" || url.host === "fonts.gstatic.com";
+  if (url.origin !== self.location.origin && !font) return;               // Strava API etc.
+  if (!font && (!url.pathname.startsWith(SCOPE) || url.pathname.startsWith(`${SCOPE}erg-race/`))) return;
 
-  event.respondWith(
-    caches.match(request).then((cached) => {
-      if (cached) return cached;
-      return fetch(request).then((response) => {
-        // Cache same-origin and font CDN responses opportunistically
-        if (response && response.status === 200 &&
-            (request.url.startsWith(self.location.origin) ||
-             request.url.includes("fonts.googleapis.com") ||
-             request.url.includes("fonts.gstatic.com"))) {
-          const copy = response.clone();
-          caches.open(CACHE_VERSION).then((cache) => cache.put(request, copy));
-        }
-        return response;
-      }).catch(() => {
-        // Offline fallback for navigations
-        if (request.mode === "navigate") return caches.match("./index.html");
-        return new Response("", { status: 504 });
-      });
-    })
-  );
+  if (req.mode === "navigate") {
+    // The app is one page; OAuth redirects arrive with ?code=… on it.
+    event.respondWith((async () => {
+      const hit = await (await caches.open(VERSION)).match(INDEX);
+      if (hit) return hit;
+      try { return await fetch(req); } catch { return (await caches.match(INDEX)) || Response.error(); }
+    })());
+    return;
+  }
+
+  event.respondWith((async () => {
+    const hit = await (await caches.open(VERSION)).match(req, { ignoreSearch: !font });
+    if (hit) return hit;
+    try {
+      const res = await fetch(req);
+      if (res.ok || res.type === "opaque") {
+        const copy = res.clone();
+        caches.open(VERSION).then((c) => c.put(req, copy));
+      }
+      return res;
+    } catch {
+      return (await caches.match(req, { ignoreSearch: true })) || new Response("", { status: 504, statusText: "Offline" });
+    }
+  })());
 });
