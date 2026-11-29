@@ -1,9 +1,10 @@
 // session.js — the live lifting logger.
-import { el, clear, toast, haptic, today, uid, fmtNum, sheet, confirmSheet, debounce, emit, weekStart, fmtDur } from "../util.js";
+import { el, clear, toast, haptic, today, uid, fmtNum, sheet, confirmSheet, debounce, emit, weekStart, fmtDur, daysBetween } from "../util.js";
 import { state, activePlans, saveActiveSession } from "../store.js";
-import { sets as setsDB } from "../db.js";
+import { sets as setsDB, kv } from "../db.js";
 import { canon, isWarmup, libraryList, FOCUS_GROUPS, GROUP_LABEL } from "../library.js";
-import { exerciseHistory, nextTarget, computeBests, prKind, e1rm, muscleSets } from "../analytics.js";
+import { exerciseHistory, nextTarget, computeBests, prKind, e1rm, muscleSets, liftInsights } from "../analytics.js";
+import { equipFor, stepFor } from "../equipment.js";
 import { parseRepRange } from "../plans/lift-plans.js";
 import { startRest, stopRest } from "../rest.js";
 import { unlock } from "../audio.js";
@@ -22,6 +23,14 @@ async function loadHistory() {
   history = new Map();
   for (const name of new Set(before.map((s) => canon(s.exercise)))) history.set(name, exerciseHistory(before, name));
   bests = computeBests(all, state.snapshot);
+  return all;
+}
+
+/** Lifts that have stalled or slipped for 4 weeks get one lighter reset week (not again within 3 weeks). */
+async function deloadKeys(all) {
+  const done = (await kv.get("deloads")) || {};
+  return new Set(liftInsights(all, today()).filter((n) => n.key && n.kind === "warn" && (n.tag === "Stalled" || n.tag === "Down"))
+    .map((n) => n.key).filter((k) => !(done[k] && daysBetween(done[k], today()) < 21)));
 }
 
 const superTag = (notes) => (String(notes || "").match(/^([A-D][1-3])\b/) || [])[1] || "";
@@ -35,14 +44,14 @@ export async function startSession(planName, dayName, { setsOverride = null, pla
   }
   unlock();
   state.activeSession = { id: uid(), planName, dayName, date: today(), startedAt: Date.now(), notes: "", setsOverride, planSessionId, exercises: [] };
-  await loadHistory();
+  const deload = await deloadKeys(await loadHistory());
   const inc = +state.settings.weightIncrement || 5;
   state.activeSession.exercises = [...day].sort((a, b) => (a.order ?? 99) - (b.order ?? 99)).map((it, i) => {
     const warm = isWarmup(it.exercise);
     const planned = parseInt(it.targetSets, 10) || 3;
     // The run plan says "3 sets" or "2 sets" per week; that caps each exercise, it never adds sets.
     const n = warm ? 1 : Math.min(10, setsOverride ? Math.min(planned, setsOverride) : planned);
-    const tgt = warm ? null : nextTarget(it, history.get(canon(it.exercise)) || [], inc);
+    const tgt = warm ? null : nextTarget(it, history.get(canon(it.exercise)) || [], inc, { equip: equipFor(it.exercise), deload: deload.has(canon(it.exercise)) });
     const w = tgt?.weight !== undefined && tgt?.weight !== "" ? tgt.weight : it.targetWeight;
     const numW = parseFloat(w);
     return { ...it, warm, open: i === (warm ? 1 : 0) || (i === 1 && day.length > 1 && isWarmup(day[0].exercise)), target: tgt,
@@ -140,7 +149,7 @@ function setRow(ex, st, si, range, root) {
     }
   }, 350);
   const reps = stepper({ value: st.reps, step: +state.settings.repIncrement || 1, placeholder: placeholderReps, label: "reps", inputmode: "numeric", onChange: (v) => { st.reps = v; persist(); } });
-  const weight = stepper({ value: st.weight, step: +state.settings.weightIncrement || 5, placeholder: ex.targetWeight === "BW" ? "BW" : "", label: "weight", onChange: (v) => { st.weight = v; persist(); } });
+  const weight = stepper({ value: st.weight, step: stepFor(ex.exercise), placeholder: ex.targetWeight === "BW" ? "BW" : "", label: "weight", onChange: (v) => { st.weight = v; persist(); } });
   const rpe = el("select", { class: "rpe", "aria-label": "RPE", onchange: (e) => { st.rpe = e.target.value; persist(); } },
     el("option", { value: "" }, "—"),
     ...[10, 9.5, 9, 8.5, 8, 7.5, 7, 6.5, 6].map((r) => el("option", { value: String(r), selected: String(st.rpe) === String(r) }, String(r))));
@@ -222,7 +231,7 @@ function addExerciseSheet(root) {
       const s = state.activeSession;
       s.exercises.forEach((e) => { e.open = false; });
       const item = { order: 999, exercise: n, targetSets: setsIn.value || "3", targetReps: reps.value, targetWeight: "", restSec: +rest.value || 0, notes: "Added today" };
-      const tgt = nextTarget(item, history.get(canon(n)) || [], +state.settings.weightIncrement || 5);
+      const tgt = nextTarget(item, history.get(canon(n)) || [], +state.settings.weightIncrement || 5, { equip: equipFor(n) });
       s.exercises.push({ ...item, open: true, target: tgt, sets: Array.from({ length: Math.max(1, +setsIn.value || 3) }, () => ({ reps: "", weight: tgt.weight ? String(tgt.weight) : "", rpe: "", done: false, dbId: null })) });
       await saveActiveSession(); repaint(root);
     } },
@@ -256,6 +265,8 @@ async function finish() {
     if (rec) { rec.notes = s.notes.trim(); await setsDB.put(rec); }
   }
   if (s.planSessionId) await setCheck(s.planSessionId, true);
+  const reset = s.exercises.filter((e) => e.target?.deload && e.sets.some((x) => x.done)).map((e) => canon(e.exercise));
+  if (reset.length) { const m = (await kv.get("deloads")) || {}; for (const k of reset) m[k] = s.date; await kv.set("deloads", m); }
   state.activeSession = null;
   await saveActiveSession();
   emit("data");

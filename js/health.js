@@ -12,6 +12,7 @@
 //   #energy.date / #energy.value   ("Active Calories", grouped by Day)
 //   #sleep.start / #sleep.end / #sleep.value  ("Sleep" samples, not grouped)
 //   optional #weight.unit etc. (Health Sample › Unit) so kg/lb is never guessed
+//   optional #resp.* (Respiratory Rate), #wtemp.* (Wrist Temperature), #hrr.* (Cardio Recovery)
 //
 // Also accepted, for shortcuts built with Repeat with Each:
 //   #sleep   then lines of  start | end | value   (pipe lines straight after WTH1 count as sleep too)
@@ -25,9 +26,9 @@
 import { localDate, addDays, median, mean } from "./util.js";
 import { health as healthDB, kv } from "./db.js";
 
-const METRICS = ["rhr", "hrv", "vo2", "weight", "bodyfat", "lean", "steps", "energy", "resp", "walkhr"];
+const METRICS = ["rhr", "hrv", "vo2", "weight", "bodyfat", "lean", "steps", "energy", "resp", "wtemp", "hrr", "walkhr"];
 export const METRIC_LABEL = { rhr: "resting HR", hrv: "HRV", vo2: "VO₂ max", weight: "weight", bodyfat: "body fat", lean: "lean mass",
-  steps: "steps", energy: "active calories", resp: "respiratory rate", walkhr: "walking HR", sleep: "sleep" };
+  steps: "steps", energy: "active calories", resp: "respiratory rate", wtemp: "wrist temperature", hrr: "cardio recovery", walkhr: "walking HR", sleep: "sleep" };
 /** What the shortcut should bring every time (the rest depend on a scale). */
 export const CORE_METRICS = ["rhr", "hrv", "sleep", "steps", "energy"];
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
@@ -164,6 +165,8 @@ export function aggregate(lists) {
   perDay("hrv", "mean");
   perDay("vo2", "last");
   perDay("resp", "mean");
+  perDay("wtemp", "mean");
+  perDay("hrr", "mean");
   perDay("walkhr", "mean");
   perDay("weight", "last", (v, raw) => (/kg/i.test(raw) ? v * 2.20462 : v));
   perDay("lean", "last", (v, raw) => (/kg/i.test(raw) ? v * 2.20462 : v));

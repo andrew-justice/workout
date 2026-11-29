@@ -54,7 +54,7 @@ function crc32(bytes) {
   return (c ^ 0xFFFFFFFF) >>> 0;
 }
 
-/** files: [{name, text}] → Blob (application/zip). */
+/** files: [{name, text} | {name, data: Uint8Array}] → Blob (application/zip, stored). */
 export function zipFiles(files) {
   const enc = new TextEncoder();
   const now = new Date();
@@ -63,7 +63,7 @@ export function zipFiles(files) {
   const parts = [], central = [];
   let offset = 0;
   for (const f of files) {
-    const name = enc.encode(f.name), data = enc.encode(f.text), crc = crc32(data);
+    const name = enc.encode(f.name), data = f.data instanceof Uint8Array ? f.data : enc.encode(f.text), crc = crc32(data);
     const local = new DataView(new ArrayBuffer(30));
     local.setUint32(0, 0x04034b50, true); local.setUint16(4, 20, true); local.setUint16(6, 0x0800, true); local.setUint16(8, 0, true);
     local.setUint16(10, dosTime, true); local.setUint16(12, dosDate, true); local.setUint32(14, crc, true);

@@ -5,8 +5,9 @@
 import { el, toast, emit, today, pickFile, sheet, timeAgo } from "./util.js";
 import * as strava from "./strava.js";
 import { importHealthText, METRIC_LABEL } from "./health.js";
+import { refreshDerived } from "./derive.js";
 
-export const APP_VERSION = "2.0.1";
+export const APP_VERSION = "2.1.0";
 
 // ── Strava ─────────────────────────────────────────────────────────
 let busy = false;
@@ -21,6 +22,7 @@ export async function syncStrava({ full = false, silent = false } = {}) {
   busy = true; emit("sync", true);
   try {
     const r = await strava.sync({ full, onProgress: (m) => { if (!silent) toast(m, 6000); } });
+    await refreshDerived().catch((e) => console.warn("[derive]", e));
     emit("data");
     if (!silent || r.added) toast(r.added ? `Strava: ${r.added} new activit${r.added === 1 ? "y" : "ies"}` : "Strava: up to date");
     return r;
@@ -42,6 +44,7 @@ export async function maybeAutoSync() {
 async function doHealthImport(text) {
   try {
     const meta = await importHealthText(text);
+    await refreshDerived().catch(() => 0); // resting HR feeds the load numbers
     emit("data");
     toast(`Health: ${meta.days} days imported (${meta.metrics.map((m) => METRIC_LABEL[m] || m).join(", ")})${meta.notes?.length ? " — details in Settings" : ""}`, meta.notes?.length ? 5000 : 3500);
     if (meta.notes?.length) console.warn("[health]", meta.notes);

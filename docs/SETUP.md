@@ -4,11 +4,12 @@ The app is one home-screen web app with five tabs:
 
 | Tab | What it does |
 |---|---|
-| **Today** | Readiness (resting HR, HRV, sleep), today's prescribed sessions with Start / Coach / Done / Skip, the week at a glance, the last run's grade, coach notes, and the three data pipes. |
-| **Lift** | The next lift from the run plan, any plan day, the live logger (supersets, rest timer, double-progression targets, PRs), weekly hard sets per muscle, quick log, plan editor. |
-| **Run** | The next run's brief and outline, Apple Watch custom-workout recipe, a voice interval coach, this week's runs with grades, the race projection, recent runs. |
-| **Stats** | Running volume, easy-run pace, resting HR, HRV, sleep, VO₂ max (typed in from the Health app), steps; lifting totals, this week vs last, a 4-week lift check-in (up / down / stalled), weekly sets and volume, sets per muscle, lift trends, recent sessions, best lifts; body weight / fat / lean mass; a training calendar — 4 weeks to 1 year. Tap a lift for its full history. Every chart has a Table view. |
-| **Log** | One feed of Strava activities and logged lifts; tap a day for everything that happened, and to fix or delete a set. |
+| **Today** | Readiness with a 0–100 recovery score (HRV, resting HR, sleep, training load) and its two-week trend, today's prescribed sessions with Start / Coach / Done / Skip, a mover for a missed key run, the week at a glance, the last run's grade, coach notes (including load spikes and measurement days), and the data pipes. |
+| **Lift** | The next lift from the run plan, any plan day, the live logger (supersets, rest timer, targets that land on weights your dumbbells, bar and kettlebell can be set to, reset weeks for stalled lifts, PRs), a front/back muscle map and weekly hard sets per muscle, quick log, plan editor. |
+| **Run** | The next run's brief and outline, Apple Watch custom-workout recipe, a voice interval coach, this week's runs with grades, the race projection with its weekly trend and race-day mile splits, recent runs. |
+| **Stats** | Running volume, easy-run pace, aerobic efficiency, cadence, heart-rate recovery, BikeErg/RowErg power; training load (fitness, fatigue, form, load per week, a running-load spike check, form projected to race day); recovery score, resting HR, HRV, sleep, breathing rate and wrist temperature, VO₂ max, cardio recovery, steps, sleep vs performance; lifting totals, this week vs last, a 4-week lift check-in, weekly sets and volume, a muscle map, set quality (push:pull, rep ranges, effort), lift trends, recent sessions, best lifts; body weight / fat / lean mass with the lean-gain rate, and tape measurements; a training calendar — 4 weeks to 1 year. Every chart has a Table view. |
+| **Log** | One feed of Strava activities and logged lifts (a lift the watch also recorded shows once, with its time and heart rate); tap a day for everything that happened, and to fix or delete a set. |
+| **Body** (Stats → Body) | Shoulder, chest, arm and waist measurements with trends, and progress photos with a side-by-side compare. |
 
 Your data lives in the app on the phone (IndexedDB); a CSV backup is there when you want one. Nothing you log is sent anywhere; Strava calls go straight from the phone to Strava.
 
@@ -61,6 +62,9 @@ A home-screen web app can't read HealthKit, so a Shortcut gathers the numbers an
    | Weight | 180 days | — | skip without a scale |
    | Body Fat Percentage | 180 days | — | optional |
    | Lean Body Mass | 180 days | — | optional |
+   | Respiratory Rate | 14 days | — | optional: an early sign of getting sick |
+   | Wrist Temperature | 14 days | — | optional, if your list has it |
+   | Cardio Recovery | 90 days | — | optional, if your list has it |
    | Sleep | 21 days | — | not “Sleep Analysis” |
 
    **VO₂ max isn't in Shortcuts' list.** Add it by hand instead: Settings → Apple Health → **VO₂ max** (copy the number from the Health app's *Cardio Fitness* page every week or two).
@@ -98,6 +102,18 @@ A home-screen web app can't read HealthKit, so a Shortcut gathers the numbers an
    ⟨Lean Body Mass › Start Date⟩
    #lean.value
    ⟨Lean Body Mass › Value⟩
+   #resp.date
+   ⟨Respiratory Rate › Start Date⟩
+   #resp.value
+   ⟨Respiratory Rate › Value⟩
+   #wtemp.date
+   ⟨Wrist Temperature › Start Date⟩
+   #wtemp.value
+   ⟨Wrist Temperature › Value⟩
+   #hrr.date
+   ⟨Cardio Recovery › Start Date⟩
+   #hrr.value
+   ⟨Cardio Recovery › Value⟩
    #sleep.start
    ⟨Sleep › Start Date⟩
    #sleep.end
@@ -121,29 +137,40 @@ Daily use: run the shortcut (a home-screen icon or the Shortcuts widget), open W
 
 Everything lives in the app: every set you log, every Strava activity, every Health day you paste. Nothing needs exporting, and all the charts and insights are in **Stats** (with a history page for each lift).
 
-- **CSV backup** (Settings → Your data → **Export CSV backup**): lifts, activities, Health days, weigh-ins and plans as five CSV files that open in Excel or Numbers. On the iPhone, choose *Save to Files* and pick a folder (OneDrive works). Browsers that can't share files get one `.zip` of the same CSVs.
+- **CSV backup** (Settings → Your data → **Export CSV backup**): lifts, activities, Health days, weigh-ins, measurements and plans as six CSV files that open in Excel or Numbers. Progress photos aren't in it: Stats → Body → **Export photos**. On the iPhone, choose *Save to Files* and pick a folder (OneDrive works). Browsers that can't share files get one `.zip` of the same CSVs.
 - **Restore from CSV**: pick the CSV files (or the `.zip`). Restoring adds what's missing and never duplicates or deletes, so it is safe to run on a phone that already has data.
 - **Older history**: open `Workout_Tracker.xlsx` in Excel or Numbers, save the *Workout Log* sheet as CSV, and use **Restore from CSV**. A `snapshot.json` or plan file from the old sync tools also imports (Settings → Your data → *Bring in older history*).
 - **New phone**: *Move to a new phone* saves one full backup file that also carries settings; restore it on the new phone. Strava keys are never in any backup — connect Strava again.
 
 The old Python sync tools and the workbook still work, but the app no longer needs them.
 
-## 5. Running with the coach
+## 5. How the 2.1 numbers work
+
+- **One lift, counted once.** A lift you also record on the watch reaches Strava as Weight Training (Traditional Strength Training), or, for some other watch workout types, as a plain Workout. The app pairs it with the session you logged by time: sets logged during the watch workout, give or take 20 minutes for Weight Training; for a plain Workout, only sets logged while it ran. Imported history with no set times pairs one to one on the same day (Weight Training only). The Log shows one lift with the watch's time and heart rate, the calendar counts its minutes once, and training load uses its heart rate instead of an estimate.
+- **Training load** is Banister TRIMP from heart rate (second by second when Strava has the stream, else from average heart rate, else a typical rate for the kind of workout). Fitness is its 42-day average, fatigue its 7-day average, and form is fitness minus fatigue going into the day. The race-day projection carries both forward through the plan as written, at your own load per minute for easy runs, quality runs and lifts over the last 8 weeks, and aims for +5 to +15 on race day.
+- **Load spike check:** running load over the last 7 days against the 28-day weekly average. Over 1.3× is flagged; over 1.5× is the range where injuries cluster.
+- **Recovery score (0–100):** HRV against your last 4 weeks (35%), resting HR against its baseline (25%), sleep (25%) and form (15%). Breathing rate or wrist temperature above your own baseline takes points off, and the plan's rules cap it: Recover ≤ 33, Go easy ≤ 66.
+- **Aerobic efficiency:** metres per heartbeat on easy runs, hills adjusted with the same model as grade-adjusted pace. **Heart-rate recovery:** how far heart rate falls in the minute after each hard rep, from the stream.
+- **Gear-aware targets:** Settings → Lifting → Equipment lists what your dumbbells (10–90 lb in 5s), bar (20–180 lb) and kettlebell can be set to. Targets land on those; at the top setting the target switches to more reps, a 3–4 s lower or a pause. A lift that's stalled or dropped for 4 weeks gets one reset week about 10% lighter (not again within 3 weeks).
+- **Moving a missed run:** a key run missed earlier in the week can move to a later day that has no key session, never onto a run already done; it takes the place of that day's easy run. On a Recover day the brief offers the same. Runs missed in earlier weeks stay missed.
+- **Lean-gain rate:** the 8-week body-weight trend as % of body weight a month; 0.25–0.75% is the lean-gain range.
+
+## 6. Running with the coach
 
 - Run tab → **Coach me** on the next run. Start the watch workout at the same moment and tap **Start**. The screen stays awake; you hear each step, a halfway call on long steps, and 3-2-1 beeps. Pair AirPods to hear it over music.
 - **Watch setup** spells out the Apple Watch custom workout for the session (warm-up, work/recovery, repeats, HR alert), so the watch can buzz the intervals on its own.
 - Steps measured by distance (1 km, 800 m, 1 mi, the 2-mile check) wait for **Next**.
 - After the run, sync Strava: the run is graded against what was prescribed (time over the easy cap, threshold time in band, rep pacing, drift) and shows HR over time, zones and grade-adjusted mile splits.
 
-## 6. Readiness rules
+## 7. Readiness rules
 
 - Resting HR 5+ above your baseline (median of days −33…−4) for 3 days → **Recover**: swap quality for easy 30–40 min at HR ≤ cap, lift at 2 sets.
-- HRV below baseline by more than one SD (or 10%), short sleep (< 6 h last night or < 6.5 h three-night average), or a hard effort in the last two days add caution.
+- HRV below baseline by more than one SD (or 10%), short sleep (< 6 h last night or < 6.5 h three-night average), a hard effort in the last two days, breathing rate in sleep 1.5+ above its baseline, or wrist temperature 0.9 °F+ above its baseline add caution.
 - Everything is rule-based and explained on the card. No AI model sees your Strava data.
 
-## 7. Developer notes
+## 8. Developer notes
 
 - No build step: `index.html`, `css/app.css`, ES modules under `js/`. Serve the folder (`python3 -m http.server`) and open it.
 - **Every deploy:** bump `VERSION` in `sw.js` (and `APP_VERSION` in `js/actions.js`) and list any new file in `SHELL`.
 - Tests: `node tests/run.mjs` (Playwright, Chromium at iPhone size). They start a local server, seed a v1 database, mock Strava, round-trip a CSV backup onto an empty phone, and walk every tab in every theme.
-- Data: `sets`, `kv`, `activities`, `streams`, `health` stores in IndexedDB `workout-tracker` (v2). Strava credentials live in `kv["strava"]` and are excluded from `exportAll()`.
+- Data: `sets`, `kv`, `activities`, `streams`, `health`, `photos` stores in IndexedDB `workout-tracker` (v3). Per-activity numbers (load, efficiency, heart-rate recovery, cadence) are kept on each activity as `drv` by `js/derive.js`. Strava credentials live in `kv["strava"]` and are excluded from `exportAll()`.

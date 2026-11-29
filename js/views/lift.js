@@ -7,6 +7,7 @@ import { sessionsFor } from "../plans/run-plan.js";
 import { muscleSets, plannedMuscleSets, liftSessions, workingSets } from "../analytics.js";
 import { FOCUS_GROUPS, GROUP_LABEL, isWarmup } from "../library.js";
 import { hbars } from "../charts.js";
+import { muscleMap } from "../musclemap.js";
 import { pageHead, section, icon, emptyState } from "./common.js";
 import { startSession } from "./session.js";
 
@@ -82,7 +83,7 @@ export async function render(root) {
   const add = next?.target && weekStart(next.date) === from ? plannedMuscleSets(next.target.items, next.session.sets) : {};
   root.appendChild(section("Sets this week",
     el("p", { class: "muted small" }, `Hard sets per muscle (Mon–Sun). Target band ${s.muscleTargetLo}–${s.muscleTargetHi}.${Object.keys(add).length ? " Lighter bar = next session." : ""}`),
-    el("div", { class: "card" }, hbars({
+    el("div", { class: "card" }, muscleMap({ sets: wk, lo: s.muscleTargetLo, hi: s.muscleTargetHi }), hbars({
       rows: FOCUS_GROUPS.map((g) => ({ label: GROUP_LABEL[g], value: Math.round(wk[g] * 10) / 10, planned: Math.round((add[g] || 0) * 10) / 10 })),
       band: { lo: s.muscleTargetLo, hi: s.muscleTargetHi }, max: Math.max(s.muscleTargetHi + 4, 24),
       fmt: (v) => fmtNum(v, v % 1 ? 1 : 0) }))));

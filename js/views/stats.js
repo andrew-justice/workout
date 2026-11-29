@@ -1,11 +1,15 @@
 // stats.js — the dashboard: running, recovery, strength, body, calendar, PRs.
-import { el, today, addDays, weekStart, fmtShort, pace, mi, fmtNum, round, mean, median, groupBy, compact } from "../util.js";
+import { el, today, addDays, weekStart, fmtShort, pace, mi, fmtNum, round, mean, median, compact, signed, fmtDur } from "../util.js";
 import { state, activePlans } from "../store.js";
 import { loadAll } from "../data.js";
 import { weekly, isRun, muscleSets, workingSets, exerciseHistory, liftSessions, liftTotals, liftInsights, exerciseTable, trendSummary, e1rm } from "../analytics.js";
-import { weekFor, phaseFor } from "../plans/run-plan.js";
-import { FOCUS_GROUPS, GROUP_LABEL, isWarmup, canon } from "../library.js";
+import { weekFor, phaseFor, sessionsFor } from "../plans/run-plan.js";
+import { FOCUS_GROUPS, GROUP_LABEL, GROUPS, isWarmup, canon } from "../library.js";
 import { columnChart, lineChart, hbars, sparkline, heatCalendar, chartCard } from "../charts.js";
+import { trainingContext, formLabel, runLoadRatio, personalRates, plannedLoad, projectForm, recoveryScore, weeklyMean, isEasyRun, avgEfficiency,
+  ergSessions, setQuality, sleepEffect, gainRate, matchLifts, changeOver } from "../insights.js";
+import { muscleMap } from "../musclemap.js";
+import { MEASURES, measureSeries } from "./body.js";
 import { pageHead, section, emptyState, icon } from "./common.js";
 
 const PERIODS = { "4W": 4, "12W": 12, "6M": 26, "1Y": 52 };
@@ -26,7 +30,7 @@ export async function render(root) {
       root.innerHTML = ""; render(root);
     } }, k))));
 
-  root.appendChild(el("div", { class: "chips-row jump" }, [["running", "Running"], ["recovery", "Recovery"], ["strength", "Strength"], ["body", "Body"], ["records", "Records"]].map(([id, label]) =>
+  root.appendChild(el("div", { class: "chips-row jump" }, [["running", "Running"], ["load", "Load"], ["recovery", "Recovery"], ["strength", "Strength"], ["body", "Body"], ["records", "Records"]].map(([id, label]) =>
     el("button", { class: "chip small", onclick: () => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }) }, label))));
 
   const rows = weekly(data.acts, data.sets, nW, d);
@@ -60,8 +64,32 @@ export async function render(root) {
     if (longs.length >= 2) run.appendChild(chartCard("Longest run each week", "",
       columnChart({ data: rows.map((r) => ({ label: md(r.week), value: r.longestMin, tip: `Week of ${fmtShort(r.week)}` })), partialLast: true, fmt: (v) => `${Math.round(v)}` }),
       { cols: ["Week", "Longest (min)"], rows: rows.map((r) => [md(r.week), r.longestMin || "—"]) }));
+    const efW = weeklyMean(runs.filter((a) => isEasyRun(a, s)), (a) => a.date, (a) => a.drv?.ef ?? avgEfficiency(a), from, d);
+    if (efW.length >= 2) run.appendChild(chartCard("Aerobic efficiency", "Metres per heartbeat on easy runs, hills adjusted where there's a heart-rate stream. Up = more ground per beat: the engine growing even when pace looks flat.",
+      lineChart({ series: [{ name: "Efficiency", points: efW }], minSpan: 0.12, fmt: (v) => v.toFixed(2) }),
+      { cols: ["Week", "m per beat", "Runs"], rows: efW.slice().reverse().map((p) => [md(p.x), p.y.toFixed(2), p.n]) }));
+    const cadW = weeklyMean(runs, (a) => a.date, (a) => a.drv?.cad ?? (a.cadence ? a.cadence * 2 : null), from, d);
+    if (cadW.length >= 2) run.appendChild(chartCard("Cadence", "Steps per minute, weekly average across runs.",
+      lineChart({ series: [{ name: "Cadence", points: cadW }], minSpan: 8, fmt: (v) => `${Math.round(v)}` }),
+      { cols: ["Week", "spm", "Runs"], rows: cadW.slice().reverse().map((p) => [md(p.x), Math.round(p.y), p.n]) }));
+    const hrrPts = runs.filter((a) => a.drv?.hrr).map((a) => ({ x: a.date, y: a.drv.hrr.hrr })).sort((a, b) => a.x.localeCompare(b.x));
+    if (hrrPts.length >= 2) run.appendChild(chartCard("Heart-rate recovery", "How far heart rate falls in the minute after each hard rep (median per session). Bigger = fitter.",
+      lineChart({ series: [{ name: "Drop", points: hrrPts }], fmt: (v) => `${Math.round(v)}` }),
+      { cols: ["Date", "bpm drop"], rows: hrrPts.slice().reverse().map((p) => [md(p.x), p.y]) }));
+  }
+  const ergs = ergSessions(data.acts, from).filter((e) => e.a.date <= d).sort((a, b) => a.a.date.localeCompare(b.a.date));
+  if (ergs.length) {
+    const watt = ["BikeErg", "RowErg"].map((name, i) => ({ name, cls: i ? "line-muted" : "line-accent",
+      points: ergs.filter((e) => e.machine === name && e.watts).map((e) => ({ x: e.a.date, y: Math.round(e.watts) })) })).filter((x) => x.points.length);
+    run.appendChild(chartCard("BikeErg and RowErg", watt.some((x) => x.points.length >= 2) ? "Average watts per session." : `${ergs.length} session${ergs.length > 1 ? "s" : ""} in this period. Power charts once two sessions carry watts.`,
+      watt.some((x) => x.points.length >= 2) ? lineChart({ series: watt, fmt: (v) => `${Math.round(v)}` }) : el("div", {}),
+      { cols: ["Date", "Machine", "Min", "Watts", "Split"], rows: ergs.slice().reverse().map((e) => [md(e.a.date), e.machine, Math.round(e.min), e.watts ? Math.round(e.watts) : "—", e.split ? `${fmtDur(e.split)} ${e.splitLabel}` : "—"]) }));
   }
   root.appendChild(run);
+
+  // ── Training load ────────────────────────────────────────────────
+  const ctx = trainingContext(data, s, d, Math.max(nW * 7, 42));
+  root.appendChild(loadSection(data, ctx, rows, from, d));
 
   // ── Recovery ─────────────────────────────────────────────────────
   const days = data.days.filter((x) => inRange(x.date));
@@ -105,6 +133,31 @@ export async function render(root) {
     rec.appendChild(chartCard("Daily steps, weekly average", "", columnChart({ data: data3, partialLast: true, fmt: (v, tick) => (tick ? (v ? `${Math.round(v / 1000)}k` : "0") : fmtNum(v)) }),
       { cols: ["Week", "Steps/day"], rows: data3.map((p) => [p.label, p.value ? fmtNum(p.value) : "—"]) }));
   }
+  const formOn = new Map(ctx.series.map((x) => [x.date, x.tsb]));
+  const scorePts = [];
+  for (let day = from; day <= d; day = addDays(day, 1)) { const x = recoveryScore(data.days, data.acts, day, s, formOn.get(day) ?? null); if (x) scorePts.push({ x: day, y: x.score }); }
+  if (scorePts.length >= 2) rec.insertBefore(chartCard("Recovery score", "0–100 from HRV, resting HR, sleep and training load. The band is ready to train hard (67+).",
+    lineChart({ series: [{ name: "Score", points: scorePts }], band: { lo: 67, hi: 100 }, domain: [0, 100], fmt: (v) => `${Math.round(v)}` }),
+    { cols: ["Date", "Score"], rows: scorePts.slice().reverse().map((p) => [md(p.x), p.y]) }), rec.children[1] || null);
+  const resp = series("resp"), wtemp = series("wtemp"), hrrH = series("hrr");
+  if (resp.length >= 2) rec.appendChild(chartCard("Breathing rate in sleep", "Breaths per minute. A jump of 1.5+ over your usual is often the first sign of getting sick.",
+    lineChart({ series: [{ name: "Breaths/min", points: resp }], ref: { y: median(resp.map((p) => p.y)), label: "usual" }, fmt: (v) => fmtNum(v, 1) }),
+    { cols: ["Date", "/min"], rows: resp.slice().reverse().map((p) => [md(p.x), round(p.y, 1)]) }));
+  if (wtemp.length >= 2) {
+    const base = median(wtemp.map((p) => p.y));
+    const dev = wtemp.map((p) => ({ x: p.x, y: round((p.y - base) * (p.y > 50 ? 1 : 1.8), 2) }));
+    rec.appendChild(chartCard("Wrist temperature", "Difference from your usual, °F. A rise of 1 °F or more can mean illness coming on.",
+      lineChart({ series: [{ name: "°F vs usual", points: dev }], ref: { y: 0, label: "usual" }, fmt: (v) => `${v > 0 ? "+" : ""}${fmtNum(v, 1)}` }),
+      { cols: ["Date", "°F vs usual"], rows: dev.slice().reverse().map((p) => [md(p.x), p.y]) }));
+  }
+  if (hrrH.length >= 2) rec.appendChild(chartCard("Cardio recovery (Apple Watch)", "Heart-rate drop in the first minute after a workout ends. Bigger = fitter.",
+    lineChart({ series: [{ name: "bpm drop", points: hrrH }], fmt: (v) => `${Math.round(v)}` }),
+    { cols: ["Date", "bpm"], rows: hrrH.slice().reverse().map((p) => [md(p.x), round(p.y, 0)]) }));
+  const se = sleepEffect(data.acts, data.sets, data.days, s);
+  if (se.run || se.lift) rec.appendChild(chartCard("Sleep and performance", "All your history: nights under 6.5 h against 7.5 h or more.",
+    el("div", { class: "notes" },
+      se.run ? note(se.run.pct < -2 ? "warn" : "info", "Runs", `Easy runs after short nights covered ${fmtNum(Math.abs(se.run.pct), 1)}% ${se.run.pct < 0 ? "less" : "more"} ground per heartbeat than after full nights (${se.run.n[0]} vs ${se.run.n[1]} runs).`) : null,
+      se.lift ? note(se.lift.pct < -2 ? "warn" : "info", "Lifts", `Top sets after short nights reached ${Math.round(se.lift.short * 100)}% of your recent best, against ${Math.round(se.lift.full * 100)}% after full nights (${se.lift.n[0]} vs ${se.lift.n[1]} sessions).`) : null)));
   root.appendChild(rec);
 
   // ── Strength ─────────────────────────────────────────────────────
@@ -150,9 +203,26 @@ export async function render(root) {
     const done = perWeek.slice(Math.max(0, firstLift), -1);
     const full = done.length ? done : perWeek.slice(-1);
     const avg = Object.fromEntries(FOCUS_GROUPS.map((g) => [g, mean(full.map((w) => w.m[g]))]));
+    const avgAll = Object.fromEntries(GROUPS.map((g) => [g, round(mean(full.map((w) => w.m[g])) || 0, 1)]));
     str.appendChild(chartCard("Average sets per muscle, per week", `${full.length} completed week${full.length === 1 ? "" : "s"} with lifting. Band = ${s.muscleTargetLo}–${s.muscleTargetHi}, the growth range.`,
-      hbars({ rows: FOCUS_GROUPS.map((g) => ({ label: GROUP_LABEL[g], value: round(avg[g], 1) })), band: { lo: s.muscleTargetLo, hi: s.muscleTargetHi }, max: Math.max(24, s.muscleTargetHi + 4), fmt: (v) => fmtNum(v, 1) }),
-      { cols: ["Muscle", "Sets / week"], rows: FOCUS_GROUPS.map((g) => [GROUP_LABEL[g], round(avg[g], 1)]) }));
+      el("div", {}, muscleMap({ sets: avgAll, lo: s.muscleTargetLo, hi: s.muscleTargetHi, unit: "sets a week" }),
+        hbars({ rows: FOCUS_GROUPS.map((g) => ({ label: GROUP_LABEL[g], value: round(avg[g], 1) })), band: { lo: s.muscleTargetLo, hi: s.muscleTargetHi }, max: Math.max(24, s.muscleTargetHi + 4), fmt: (v) => fmtNum(v, 1) })),
+      { cols: ["Muscle", "Sets / week"], rows: GROUPS.map((g) => [GROUP_LABEL[g], avgAll[g]]) }));
+    const q = setQuality(data.sets, d, 28);
+    if (q) {
+      const tips = [];
+      if (q.ratio != null) tips.push(q.ratio < 0.8 ? note("warn", "Balance", `${q.push} pressing sets to ${q.pull} pulling. Add a row or rear-delt set to each session: a wider back, and shoulders that stay healthy.`)
+        : note("up", "Balance", `${q.pull} pulling sets to ${q.push} pressing: pulling keeps pace, good for back width and shoulder health.`));
+      if (q.inRange < 0.7) tips.push(note("info", "Reps", `${Math.round(q.inRange * 100)}% of sets landed in 6–20 reps, where most growth comes from.`));
+      if (q.rpeShare < 0.5) tips.push(note("info", "Effort", `RPE is logged on ${Math.round(q.rpeShare * 100)}% of sets. Log it on most, so hard sets can be told from easy ones.`));
+      else if (q.hardShare != null && q.hardShare < 0.6) tips.push(note("warn", "Effort", `${Math.round(q.hardShare * 100)}% of logged sets were RPE 7 or harder. Growth sets should end 1–3 reps short of failure.`));
+      str.appendChild(chartCard("Set quality, last 4 weeks", "",
+        el("div", {}, el("div", { class: "tiles three" },
+          tile("Pull : push", q.ratio != null ? fmtNum(q.ratio, 1) : "—", `${q.pull} : ${q.push} sets`),
+          tile("6–20 reps", `${Math.round(q.inRange * 100)}%`, "of sets"),
+          tile("Avg RPE", q.avgRpe ? fmtNum(q.avgRpe, 1) : "—", q.rpeShare ? `${Math.round(q.rpeShare * 100)}% logged` : "not logged")),
+        tips.length ? el("div", { class: "notes" }, tips) : null)));
+    }
     str.appendChild(keyLifts(data, from));
     const sess = liftSessions(ws).slice(0, 8);
     str.appendChild(chartCard("Recent sessions", "Tap a date for the whole day.", el("div", { class: "table-wrap" }, el("table", { class: "data-table" },
@@ -186,17 +256,39 @@ export async function render(root) {
     { cols: ["Date", "%"], rows: bf.slice().reverse().map((p) => [md(p.x), p.y]) }));
   if (lean.length >= 2) body.appendChild(chartCard("Lean body mass", "The number that should climb while you build.", lineChart({ series: [{ name: "Lean mass", points: lean }], fmt: (v) => fmtNum(v, 1) }),
     { cols: ["Date", "lb"], rows: lean.slice().reverse().map((p) => [md(p.x), p.y]) }));
-  if (!body.querySelector(".chart-card") && !wSum) body.appendChild(emptyState("Weigh-ins from Apple Health (or Settings → Body weight) chart here."));
+  const gr = gainRate([...wMap.entries()].map(([x, y]) => ({ x, y })), d);
+  if (gr) {
+    const lb = `${fmtNum(Math.abs(gr.perMonth), 1)} lb a month (${gr.pct > 0 ? "+" : gr.pct < 0 ? "−" : ""}${fmtNum(Math.abs(gr.pct), 2)}% of body weight)`;
+    body.appendChild(note(gr.verdict === "lean" ? "up" : gr.verdict === "holding" ? "info" : "warn", "Trend",
+      gr.verdict === "lean" ? `Gaining ${lb}: inside the lean-gain range of 0.25–0.75% a month. Keep it there.`
+        : gr.verdict === "fast" ? `Gaining ${lb}: faster than muscle can be built, so some of it is fat. Ease the surplus a little.`
+          : gr.verdict === "holding" ? `Weight steady over 8 weeks. Building size usually takes a slow gain of 0.25–0.75% a month: a little more food on lifting days.`
+            : `Losing ${lb}. That works against getting bigger; eat a bit more if size is the goal.`));
+  }
+  const ms = data.measurements || [];
+  if (ms.length) {
+    const rowsM = MEASURES.map((m) => ({ m, pts: measureSeries(ms, m.key) })).filter((r) => r.pts.length);
+    body.appendChild(chartCard("Measurements", "Inches; change over 90 days. Tap for photos and the full history.",
+      el("a", { class: "lift-trends", href: "#body" }, rowsM.map((r) => {
+        const c = changeOver(r.pts, 90, d)?.change;
+        return el("div", { class: "lt-row" }, el("span", { class: "lt-name" }, r.m.label), sparkline(r.pts.map((p) => p.y), { w: 84, h: 26 }),
+          el("span", { class: "lt-val mono" }, fmtNum(r.pts.at(-1).y, 1)),
+          el("span", { class: `lt-delta mono ${c > 0 ? "up" : c < 0 ? "down" : ""}` }, c == null ? "—" : signed(c, 2)));
+      })),
+      { cols: ["Date", ...MEASURES.map((m) => m.label)], rows: ms.slice().reverse().map((x) => [md(x.date), ...MEASURES.map((m) => x[m.key] ?? "—")]) }));
+  }
+  body.appendChild(el("a", { class: "btn outline full", href: "#body" }, ms.length ? "Measurements and progress photos" : "Start measurements and progress photos"));
+  if (!body.querySelector(".chart-card") && !wSum && !ms.length) body.insertBefore(emptyState("Weigh-ins from Apple Health (or Settings → Body weight) chart here."), body.lastChild);
   root.appendChild(body);
 
   // ── Calendar ─────────────────────────────────────────────────────
   const minutes = new Map();
   for (const a of data.acts) if (inRange(a.date)) minutes.set(a.date, (minutes.get(a.date) || 0) + a.moving / 60);
-  const liftActDays = new Set(data.acts.filter((a) => a.sport === "WeightTraining").map((a) => a.date));
-  for (const [date, arr] of groupBy(workingSets(data.sets).filter((x) => inRange(x.date) && x.loggedAt && !x.fromSnapshot && !x.restored), (x) => x.date)) {
-    if (liftActDays.has(date)) continue;
-    const t = arr.map((x) => x.loggedAt);
-    minutes.set(date, (minutes.get(date) || 0) + Math.min(120, (Math.max(...t) - Math.min(...t)) / 60000 + 5));
+  // A lift the watch also recorded is already in the activities; only the others add their logged length.
+  const ml = matchLifts(data.acts, data.sets);
+  for (const x of ml.sessions) {
+    if (!inRange(x.date) || ml.byKey.has(x.key) || x.t0 == null) continue;
+    minutes.set(x.date, (minutes.get(x.date) || 0) + Math.min(120, (x.t1 - x.t0) / 60000 + 5));
   }
   const weeksShown = Math.min(nW, 26);
   const cal = section("Training calendar", el("div", { class: "card" },
@@ -233,6 +325,48 @@ export async function render(root) {
   if (!top.length && !prs.length) recs.appendChild(emptyState("Records show up once you've logged a few sessions."));
   root.appendChild(recs);
   root.appendChild(el("p", { class: "muted small center" }, `Sessions in period: ${liftSessions(ws).length} lifts · ${runs.length} runs`));
+}
+
+function note(kind, tag, text) {
+  return el("div", { class: `note note-${kind}` }, icon(kind === "warn" ? "alert" : kind === "up" ? "check" : "info"),
+    el("div", {}, el("span", { class: "note-tag" }, tag), el("span", {}, text)));
+}
+
+/** Fitness, fatigue and form; load per week; the running load ratio; form projected to race day. */
+function loadSection(data, ctx, rows, from, d) {
+  const s = state.settings;
+  const sec = section("Training load");
+  sec.id = "load";
+  const now = ctx.series.at(-1);
+  if (!now || !ctx.loads.size) { sec.appendChild(emptyState("Sync Strava and log lifts to see your training load.")); return sec; }
+  const first = [...ctx.loads.keys()].sort()[0];
+  const per = ctx.series.filter((x) => x.date >= from && x.date >= first);
+  sec.appendChild(el("div", { class: "tiles three" },
+    tile("Fitness", String(Math.round(now.ctl)), "42-day load"),
+    tile("Fatigue", String(Math.round(now.atl)), "7-day load"),
+    tile("Form", signed(Math.round(now.tsb)), formLabel(now.tsb))));
+  sec.appendChild(chartCard("Fitness and fatigue", "Daily load from heart rate (TRIMP) across runs, rides, rows, walks and lifts; a lift the watch also recorded counts once. Fitness builds slowly, fatigue comes and goes, and form is the gap.",
+    lineChart({ series: [{ name: "Fitness", points: per.map((x) => ({ x: x.date, y: round(x.ctl, 1) })) }, { name: "Fatigue", cls: "line-muted", points: per.map((x) => ({ x: x.date, y: round(x.atl, 1) })) }], yPad: 0, fmt: (v) => `${Math.round(v)}` }),
+    { cols: ["Date", "Fitness", "Fatigue", "Form"], rows: per.slice().reverse().filter((_, i) => i % 7 === 0).map((x) => [md(x.date), Math.round(x.ctl), Math.round(x.atl), signed(Math.round(x.tsb))]) }));
+  const weeks = rows.map((r) => { let v = 0; for (let i = 0; i < 7; i++) v += ctx.loads.get(addDays(r.week, i)) || 0; return { label: md(r.week), value: Math.round(v), tip: `Week of ${fmtShort(r.week)}` }; });
+  sec.appendChild(chartCard("Load per week", "This week so far is the lighter bar.", columnChart({ data: weeks, partialLast: true, fmt: (v) => `${Math.round(v)}` }),
+    { cols: ["Week", "Load"], rows: weeks.map((w) => [w.label, w.value]) }));
+  const lr = runLoadRatio(data.acts, d, ctx.rest, ctx.max);
+  if (lr) sec.appendChild(note(lr.ratio >= 1.3 ? "warn" : "info", "Spike check", `Running load over the last 7 days is ${fmtNum(lr.ratio, 2)}× your 4-week average${lr.ratio >= 1.5 ? ": high, the range where injuries cluster. Keep the next runs easy and short." : lr.ratio >= 1.3 ? ": on the high side. Don't build on it." : lr.ratio < 0.8 ? ": a lighter stretch." : ": steady."}`));
+  const race = s.raceDate || "2027-05-02";
+  if (race > d) {
+    const rates = personalRates(data.acts, ctx.rest, ctx.max, d, s, matchLifts(data.acts, data.sets).byAct);
+    const proj = projectForm(now, addDays(d, 1), race, (day) => plannedLoad(sessionsFor(day), rates));
+    const end = proj.at(-1);
+    if (end) {
+      const pts = [{ x: d, y: round(now.tsb, 1) }, ...proj.map((x) => ({ x: x.date, y: round(x.tsb, 1) }))];
+      sec.appendChild(chartCard(`Form, projected to ${s.raceName || "race day"}`, `If you train the plan as written, at your own load per minute for each kind of session. The band (+5 to +15) is fresh and race-ready.`,
+        lineChart({ series: [{ name: "Form", points: pts }], band: { lo: 5, hi: 15, label: "race-ready" }, fmt: (v) => signed(Math.round(v)) }),
+        { cols: ["Date", "Form", "Fitness"], rows: proj.filter((_, i) => i % 7 === 0 || i === proj.length - 1).map((x) => [md(x.date), signed(Math.round(x.tsb)), Math.round(x.ctl)]) }));
+      sec.appendChild(el("p", { class: "small" }, `Race day: form ${signed(Math.round(end.tsb))} (${formLabel(end.tsb)}), fitness ${Math.round(end.ctl)} against ${Math.round(now.ctl)} today.`));
+    }
+  }
+  return sec;
 }
 
 function tile(label, value, sub) {

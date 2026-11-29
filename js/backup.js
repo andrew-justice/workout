@@ -1,5 +1,5 @@
 // backup.js — everything lives in the app; this is the optional CSV backup and restore.
-// Export: one CSV per kind of data (lifts, activities, Health days, body weight, plans), shared
+// Export: one CSV per kind of data (lifts, activities, Health days, body weight, measurements, plans), shared
 // together so iOS can "Save to Files" in one go; a .zip of the same CSVs where sharing isn't there.
 // Restore: pick any of those CSVs (or the .zip, or a workbook "Workout Log" sheet saved as CSV);
 // it adds what's missing and never duplicates.
@@ -21,7 +21,7 @@ const localStamp = (ms) => { if (!ms) return ""; const d = new Date(ms); const p
 // ── export ─────────────────────────────────────────────────────────
 export async function buildCsvFiles() {
   const d = today();
-  const [allSets, acts, days, bw] = await Promise.all([setsDB.all(), actDB.all(), healthDB.all(), kv.get("bodyWeights")]);
+  const [allSets, acts, days, bw, ms] = await Promise.all([setsDB.all(), actDB.all(), healthDB.all(), kv.get("bodyWeights"), kv.get("measurements")]);
   const files = [];
 
   const lifts = allSets.filter((s) => s.exercise).sort((a, b) => a.date.localeCompare(b.date) || (a.loggedAt || 0) - (b.loggedAt || 0) || (a.setNum || 0) - (b.setNum || 0));
@@ -47,12 +47,15 @@ export async function buildCsvFiles() {
   const daysSorted = days.slice().sort((a, b) => a.date.localeCompare(b.date));
   files.push({ name: `workout_health_${d}.csv`, text: toCsv(
     ["Date", "Resting HR", "HRV (ms)", "VO2 max", "Weight (lb)", "Body fat (%)", "Lean mass (lb)", "Steps", "Active energy (kcal)",
-      "Sleep (min)", "Deep (min)", "REM (min)", "Core (min)", "Awake (min)"],
+      "Sleep (min)", "Deep (min)", "REM (min)", "Core (min)", "Awake (min)", "Respiratory rate", "Wrist temperature", "Cardio recovery"],
     daysSorted.map((h) => [h.date, h.rhr ?? "", h.hrv ?? "", h.vo2 ?? "", h.weight != null ? round(h.weight, 1) : "", h.bodyfat ?? "", h.lean != null ? round(h.lean, 1) : "",
-      h.steps ?? "", h.energy ?? "", h.sleepMin ?? "", h.deepMin ?? "", h.remMin ?? "", h.coreMin ?? "", h.awakeMin ?? ""])) });
+      h.steps ?? "", h.energy ?? "", h.sleepMin ?? "", h.deepMin ?? "", h.remMin ?? "", h.coreMin ?? "", h.awakeMin ?? "", h.resp ?? "", h.wtemp ?? "", h.hrr ?? ""])) });
 
   files.push({ name: `workout_bodyweight_${d}.csv`, text: toCsv(["Date", "Body weight (lb)"],
     (bw || []).slice().sort((a, b) => a.date.localeCompare(b.date)).map((e) => [e.date, e.weight])) });
+
+  files.push({ name: `workout_measurements_${d}.csv`, text: toCsv(["Date", "Shoulders (in)", "Chest (in)", "Arm flexed (in)", "Waist (in)"],
+    (ms || []).slice().sort((a, b) => a.date.localeCompare(b.date)).map((m) => [m.date, m.shoulders ?? "", m.chest ?? "", m.arm ?? "", m.waist ?? ""])) });
 
   const planRows = [];
   for (const [plan, daysObj] of Object.entries(state.planEdits || {})) {
@@ -62,7 +65,7 @@ export async function buildCsvFiles() {
     }
   }
   files.push({ name: `workout_plans_${d}.csv`, text: toCsv(["Plan", "Day", "Order", "Exercise", "Sets", "Reps", "Weight", "Rest (s)", "Notes"], planRows) });
-  return { files, counts: { sets: lifts.length, activities: acts.length, health: days.length, bodyweight: (bw || []).length, plans: Object.values(state.planEdits || {}).filter(Boolean).length } };
+  return { files, counts: { sets: lifts.length, activities: acts.length, health: days.length, bodyweight: (bw || []).length, measurements: (ms || []).length, plans: Object.values(state.planEdits || {}).filter(Boolean).length } };
 }
 
 export async function exportCsvBackup() {
@@ -93,6 +96,7 @@ function kindOf(header) {
   if (h.has("exercise") && (h.has("reps") || h.has("weight lb") || h.has("weight lbs"))) return "lifts";
   if (h.has("resting hr") || h.has("hrv ms") || h.has("sleep min") || h.has("vo2 max")) return "health";
   if (h.has("body weight lb") || h.has("body weight lbs")) return "bodyweight";
+  if (h.has("shoulders in") || h.has("waist in") || h.has("arm flexed in")) return "measurements";
   return null;
 }
 
@@ -127,7 +131,8 @@ async function restoreHealth(items) {
     const date = iso(r.date); if (!date) continue;
     const vals = { rhr: num(r["resting hr"]), hrv: num(r["hrv ms"]), vo2: num(r["vo2 max"]), weight: num(r["weight lb"]), bodyfat: num(r["body fat %"]),
       lean: num(r["lean mass lb"]), steps: num(r.steps), energy: num(r["active energy kcal"]), sleepMin: num(r["sleep min"]), deepMin: num(r["deep min"]),
-      remMin: num(r["rem min"]), coreMin: num(r["core min"]), awakeMin: num(r["awake min"]) };
+      remMin: num(r["rem min"]), coreMin: num(r["core min"]), awakeMin: num(r["awake min"]), resp: num(r["respiratory rate"]), wtemp: num(r["wrist temperature"]),
+      hrr: num(r["cardio recovery"]) };
     const merged = { ...(existing.get(date) || { date }) };
     for (const [k, v] of Object.entries(vals)) if (v != null && merged[k] == null) merged[k] = v;
     out.push(merged);
@@ -146,6 +151,22 @@ async function restoreBodyweight(items) {
     all.push({ date, weight: w, synced: 1 }); have.add(date); added++;
   }
   await kv.set("bodyWeights", all);
+  return { added, skipped: items.length - added };
+}
+
+async function restoreMeasurements(items) {
+  const all = (await kv.get("measurements")) || [];
+  const have = new Set(all.map((e) => e.date));
+  let added = 0;
+  for (const r of items) {
+    const date = iso(r.date);
+    if (!date || have.has(date)) continue;
+    const rec = { date, shoulders: num(r["shoulders in"]), chest: num(r["chest in"]), arm: num(r["arm flexed in"]), waist: num(r["waist in"]) };
+    for (const k of Object.keys(rec)) if (rec[k] == null) delete rec[k];
+    if (Object.keys(rec).length < 2) continue;
+    all.push(rec); have.add(date); added++;
+  }
+  await kv.set("measurements", all);
   return { added, skipped: items.length - added };
 }
 
@@ -199,7 +220,7 @@ export async function restoreFromFiles(files) {
     const { header, items } = csvObjects(t.text);
     const kind = kindOf(header);
     if (!kind) { unknown.push(t.name); continue; }
-    const fn = { lifts: restoreLifts, health: restoreHealth, bodyweight: restoreBodyweight, activities: restoreActivities, plans: restorePlans }[kind];
+    const fn = { lifts: restoreLifts, health: restoreHealth, bodyweight: restoreBodyweight, measurements: restoreMeasurements, activities: restoreActivities, plans: restorePlans }[kind];
     const r = await fn(items);
     const s = (summary[kind] ||= { added: 0, skipped: 0, replaced: 0 });
     s.added += r.added; s.skipped += r.skipped; s.replaced += r.replaced || 0;
@@ -209,7 +230,7 @@ export async function restoreFromFiles(files) {
 }
 
 export function describeRestore({ summary, unknown }) {
-  const label = { lifts: "sets", activities: "activities", health: "Health days", bodyweight: "weigh-ins", plans: "plans" };
+  const label = { lifts: "sets", activities: "activities", health: "Health days", bodyweight: "weigh-ins", measurements: "measurement days", plans: "plans" };
   const parts = Object.entries(summary).map(([k, s]) => `${s.added + (s.replaced || 0)} ${label[k]}${s.skipped ? ` (${s.skipped} already here)` : ""}`);
   return parts.length ? `Restored ${parts.join(" · ")}${unknown.length ? ` · skipped ${unknown.length} unknown file${unknown.length > 1 ? "s" : ""}` : ""}`
     : "No Workout data found in those files";
