@@ -73,6 +73,26 @@ await context.route(/https:\/\/(www\.strava\.com|api-v3\.strava\.com)\/.*/, asyn
   return json({ message: "Not Found" }, 404);
 });
 
+// ── Open-Meteo mock: freezing rain today and the next two days, then dry ──
+const nyDate = (k = 0) => new Date(Date.now() + k * 86400000).toLocaleDateString("en-CA", { timeZone: "America/New_York" });
+let wxCalls = 0;
+await context.route(/https:\/\/(api|geocoding-api)\.open-meteo\.com\/.*/, async (route) => {
+  const url = new URL(route.request().url());
+  const json = (o) => route.fulfill({ status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify(o) });
+  if (url.host.startsWith("geocoding")) return json({ results: [{ name: "Spokane", admin1: "Washington", country: "United States", country_code: "US", latitude: 47.65966, longitude: -117.42908 }] });
+  wxCalls++;
+  const H = { time: [], temperature_2m: [], apparent_temperature: [], precipitation_probability: [], precipitation: [], snowfall: [], weather_code: [] };
+  for (let k = -1; k <= 4; k++) {
+    const icy = k >= 0 && k <= 2;
+    for (let h = 0; h < 24; h++) {
+      H.time.push(`${nyDate(k)}T${String(h).padStart(2, "0")}:00`);
+      H.temperature_2m.push(icy ? 30 : 41); H.apparent_temperature.push(icy ? 22 : 37); H.precipitation_probability.push(icy ? 90 : 5);
+      H.precipitation.push(icy ? 0.06 : 0); H.snowfall.push(0); H.weather_code.push(icy ? 66 : 1);
+    }
+  }
+  return json({ timezone: "America/New_York", hourly: H });
+});
+
 const page = await context.newPage();
 const errors = [];
 page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
@@ -265,6 +285,8 @@ ok(/Training load/i.test(st21) && /Fitness/i.test(st21) && /Fatigue/i.test(st21)
 ok(/Aerobic efficiency/.test(st21) && /Cadence/.test(st21) && /BikeErg and RowErg/.test(st21), "efficiency, cadence and erg cards");
 ok(/Set quality, last 4 weeks/.test(st21) && /Pull : push/i.test(st21) && (await page.locator("#strength .muscle-map").count()) === 1, "set quality, push:pull and the muscle map");
 ok(/Recovery score/.test(st21) && /Spike check/i.test(st21), "recovery score trend and the running load spike check");
+ok(/Strength for your weight/i.test(st21) && /\d\.\d\d×/.test(st21) && /per pound/i.test(st21), "strength for your weight: estimated max per pound of body weight");
+if (SHOTS) await page.locator(".chart-card", { hasText: "Strength for your weight" }).screenshot({ path: join(OUT, "12-strength-weight.png") });
 await shot("08-stats-load");
 await go("#lift");
 ok((await page.locator(".muscle-map path, .muscle-map rect, .muscle-map ellipse").count()) > 30, "Lift shows this week's muscle map");
@@ -291,9 +313,35 @@ const unit = await page.evaluate(async () => {
     kind: ["Dumbbell Bench Press", "Pendlay Barbell Row", "Hammer Curl", "Kettlebell Swing", "Push-Up"].map(e.equipFor),
     up: a.nextTarget(item, hist(60, [12, 12, 12]), 5, { equip: "db" }), cap: a.nextTarget(item, hist(90, [12, 12, 12]), 5, { equip: "db" }),
     kb: a.nextTarget(item, hist(12, [12, 12, 12]), 5, { equip: "kb" }), deload: a.nextTarget(item, hist(115, [8, 8, 7]), 5, { equip: "bb", deload: true }),
+    easy: a.nextTarget(item, hist(60, [12, 12, 12]), 5, { equip: "db", ready: "easy" }), rec: a.nextTarget(item, hist(60, [10, 10, 10]), 5, { equip: "db", ready: "recover" }),
     ctl: last.ctl, tsb: last.tsb, ill: a.readiness(days, [], "2026-10-30", { easyCap: 145, thrHi: 168 }).illness,
   };
 });
+ok(unit.easy.weight === 60 && unit.easy.ready && unit.rec.weight === 55 && /10% lighter/.test(unit.rec.text),
+  `low readiness holds the weight (Go easy: ${unit.easy.weight}) or lightens it (Recover: 60 → ${unit.rec.weight})`);
+const wxUnit = await page.evaluate(async () => {
+  const w = await import(new URL("js/weather.js", location.href).href);
+  const day = "2026-12-01";
+  const hrs = (over) => Array.from({ length: 48 }, (_, k) => ({ t: w.stamp("2026-11-30", k * 60), temp: 40, feels: 36, pop: 10, precip: 0, snow: 0, code: 1, ...over(k) }));
+  const s = { date: day, mins: 40 };
+  const win = w.runWindow(s, { weekday: 330, weekend: 510 }, new Date(2026, 10, 29, 12));
+  const at = (k) => k >= 24 + 5 && k <= 24 + 7;                        // 5–7 AM on Dec 1
+  return {
+    win, span: w.spanText(win.a, win.b),
+    ice: w.assess(hrs((k) => (at(k) ? { code: 66, temp: 31 } : {})), win)?.kind,
+    rain: w.assess(hrs((k) => (at(k) ? { code: 63, precip: 0.3, pop: 80 } : {})), win)?.kind,
+    light: w.assess(hrs((k) => (at(k) ? { code: 61, precip: 0.05, pop: 80 } : {})), win),
+    refreeze: w.assess(hrs((k) => (k >= 12 && k <= 20 ? { code: 63, precip: 0.1 } : at(k) ? { temp: 29 } : {})), win)?.kind,
+    cold: w.assess(hrs((k) => (at(k) ? { temp: 8, feels: -6 } : {})), win)?.label,
+    clear: w.assess(hrs(() => ({})), win), brief: w.brief(hrs(() => ({})), win),
+    late: w.runWindow({ date: "2026-11-29", mins: 40 }, { weekday: 330, weekend: 510 }, new Date(2026, 10, 29, 15, 10)),
+  };
+});
+ok(wxUnit.win.from === "2026-12-01T05:00" && wxUnit.win.to === "2026-12-01T07:00" && wxUnit.span === "5:30–6:20 AM",
+  `a weekday run is checked over its usual hours (${wxUnit.span}: ${wxUnit.win.from} → ${wxUnit.win.to})`);
+ok(wxUnit.ice === "ice" && wxUnit.rain === "rain" && wxUnit.light === null && wxUnit.refreeze === "refreeze" && wxUnit.cold === "Wind chill -6°F" && wxUnit.clear === null && wxUnit.brief === "40°F, dry",
+  `freezing rain, heavy rain, a refreeze and wind chill are flagged; light rain and dry hours aren't (${wxUnit.brief})`);
+ok(wxUnit.late.a === 15 * 60 + 10 && wxUnit.late.b === 17 * 60 + 10, "today, after the usual run time, the next two hours are checked instead");
 ok(unit.kind.join() === "db,bb,db,kb," && unit.up.weight === 65, `gear read from the exercise name (${unit.kind.join(", ")}); 60 → ${unit.up.weight} on the dumbbells`);
 ok(unit.cap.weight === 90 && unit.cap.cap && /most your dumbbells go/.test(unit.cap.text), `at 90 lb the target turns to reps and tempo (${unit.cap.text})`);
 ok(unit.kb.weight === 20 && unit.deload.weight === 105 && unit.deload.deload, `kettlebell steps to its next setting (12 → ${unit.kb.weight}); a stalled lift gets a reset week (115 → ${unit.deload.weight})`);
@@ -315,6 +363,59 @@ const adapt = await page.evaluate(async () => {
 ok(adapt.missed[0] === "2026-12-15 Husky fartlek 6 × 1 min" && adapt.best[0] === "2026-12-17", `a missed key run is offered a free day later that week (${adapt.missed[0]} → ${adapt.best[0]})`);
 ok(adapt.there.some((x) => x.movedFrom === "2026-12-15") && !adapt.there.some((x) => /Husky easy run/.test(x.title)) && !adapt.origin.some((x) => /fartlek/.test(x)) && adapt.back.some((x) => /fartlek/.test(x)),
   `moving it replaces that day's easy run instead of stacking, and it can go back (${adapt.there.map((x) => x.title).join(" + ")})`);
+
+// weather: pick a place in Settings, then Today flags runs in freezing rain
+await go("#settings");
+await page.locator('input[aria-label="Town or ZIP code"]').fill("Spokane");
+await page.getByRole("button", { name: "Search", exact: true }).click(); await page.waitForTimeout(500);
+await page.getByRole("button", { name: "Spokane, Washington" }).click(); await page.waitForTimeout(1000);
+const wxLoc = await idb(async () => {
+  const db = await new Promise((r) => { const q = indexedDB.open("workout-tracker"); q.onsuccess = () => r(q.result); });
+  const v = await new Promise((r) => { const q = db.transaction("kv").objectStore("kv").get("weatherLoc"); q.onsuccess = () => r(q.result); });
+  db.close(); return v;
+});
+if (SHOTS) await page.locator("section.section", { hasText: "Open-Meteo" }).first().screenshot({ path: join(OUT, "12-settings-weather.png") });
+ok(wxLoc?.name === "Spokane, Washington" && wxLoc.lat === 47.66 && wxLoc.lon === -117.43 && wxCalls >= 1, `the weather place is kept on the phone, rounded (${wxLoc?.name} ${wxLoc?.lat}, ${wxLoc?.lon})`);
+await go("#today"); await page.waitForTimeout(500);
+const wxCards = page.locator(".card.weather");
+const wxN = await wxCards.count();
+ok(wxN >= 1 && /Freezing rain: icy roads/.test(await wxCards.first().innerText()), `Today flags ${wxN} planned run${wxN === 1 ? "" : "s"} in freezing rain (${(await wxCards.first().locator(".card-title").innerText().catch(() => ""))})`);
+ok(await noOverflow(), "Today with weather cards fits the phone width");
+await shot("10-weather");
+const wxTitle = await wxCards.first().locator(".card-title").innerText();
+await wxCards.first().getByRole("button", { name: "BikeErg instead" }).click(); await page.waitForTimeout(700);
+const findSwap = (t) => page.evaluate(async (t) => {
+  const rp = await import(new URL("js/plans/run-plan.js", location.href).href);
+  const u = await import(new URL("js/util.js", location.href).href);
+  for (let i = 0; i < 3; i++) for (const s of rp.sessionsFor(u.addDays(u.today(), i))) if (s.swap?.title === t || (s.title === t && s.kind === "run")) return { id: s.id, date: s.date, kind: s.kind, title: s.title, reason: s.swap?.reason || null };
+  return null;
+}, t);
+const sw = await findSwap(wxTitle);
+ok(sw?.kind === "erg" && /^BikeErg \d+ min · for /.test(sw.title) && sw.reason === "Freezing rain", `“BikeErg instead” makes it a BikeErg session (${sw?.title})`);
+const runAgain = page.getByRole("button", { name: "Run it after all" });
+if (sw?.date === nyDate(0) && await runAgain.count()) await runAgain.first().click();
+else await page.evaluate(async (id) => (await import(new URL("js/plans/adapt.js", location.href).href)).swapSession(id, null), sw?.id);
+await page.waitForTimeout(600);
+ok((await findSwap(wxTitle))?.kind === "run", "and it can go back to a run");
+await go("#today");
+const mvBtn = page.locator(".card.weather").getByRole("button", { name: /^Move to / });
+if (await mvBtn.count()) {
+  const label = await mvBtn.first().innerText();
+  await mvBtn.first().click(); await page.waitForTimeout(700);
+  const mv = await page.evaluate(async () => {
+    const rp = await import(new URL("js/plans/run-plan.js", location.href).href);
+    const u = await import(new URL("js/util.js", location.href).href);
+    for (let i = 0; i < 8; i++) for (const s of rp.sessionsFor(u.addDays(u.today(), i))) if (s.movedFrom) return { id: s.id, to: s.date, from: s.movedFrom };
+    return null;
+  });
+  ok(mv && mv.to > mv.from && mv.to >= nyDate(3), `“${label}” moves the run to a dry day that week (${mv?.from} → ${mv?.to})`);
+  if (mv) await page.evaluate(async (id) => (await import(new URL("js/plans/adapt.js", location.href).href)).moveSession(id, null), mv.id);
+} else ok(false, "a weather card offers a drier day to move to");
+await go("#log"); await go("#today");   // redraw: the move above was undone behind the page's back
+const wxBefore = await page.locator(".card.weather").count();
+await page.locator(".card.weather").first().getByRole("button", { name: "Keep it" }).click(); await page.waitForTimeout(700);
+ok((await page.locator(".card.weather").count()) === wxBefore - 1, "“Keep it” dismisses the warning for that run");
+await page.evaluate(async () => { const { kv } = await import(new URL("js/db.js", location.href).href); await kv.del("weatherKeep"); });
 await go("#body");
 const mIn = page.locator(".card.form input[type=number]");
 await mIn.nth(0).fill("49.5"); await mIn.nth(1).fill("42"); await mIn.nth(2).fill("15.25"); await mIn.nth(3).fill("34");
@@ -387,6 +488,20 @@ const countSession = () => idb(async (sid) => {
   const all = await new Promise((r) => { const q = db.transaction("sets").objectStore("sets").getAll(); q.onsuccess = () => r(q.result); });
   db.close(); return all.filter((s) => s.sessionId === sid).length;
 }, sessId);
+// Today's readiness is Recover, so the session starts trimmed; the banner switches to the full session and back.
+const trimmed = () => idb(async () => {
+  const db = await new Promise((r) => { const q = indexedDB.open("workout-tracker"); q.onsuccess = () => r(q.result); });
+  const v = await new Promise((r) => { const q = db.transaction("kv").objectStore("kv").get("activeSession"); q.onsuccess = () => r(q.result); });
+  db.close(); return { ready: v.ready, sets: v.exercises.filter((e) => !e.warm).map((e) => e.sets.length) };
+});
+const rt0 = await trimmed();
+ok(rt0.ready?.level === "recover" && rt0.sets.every((n) => n <= 2) && /Recovery day: at most 2 sets/.test(await page.locator(".ready-banner").innerText().catch(() => "")),
+  `a Recover day trims the lift to 2 sets per exercise (${rt0.sets.join(",")})`);
+await page.getByRole("button", { name: "Use full session" }).click(); await page.waitForTimeout(300);
+const rt1 = await trimmed();
+await page.getByRole("button", { name: "Trim it again" }).click(); await page.waitForTimeout(300);
+const rt2 = await trimmed();
+ok(Math.max(...rt1.sets) >= 3 && rt2.sets.every((n) => n <= 2), `the logger switches to the full session and back (${rt1.sets.join(",")} → ${rt2.sets.join(",")})`);
 const firstCheck = () => page.locator(".ex.open .check-btn").first();
 await page.locator(".ex.open .set-row").first().locator("input").first().fill("8");
 await page.locator(".ex.open .set-row").first().locator("input").first().dispatchEvent("change");
@@ -415,6 +530,20 @@ await page.waitForTimeout(400);
 ok((await countSession()) === 2, "two sets saved for the session");
 const dayTxt = await (async () => { await go(`#log/day/${new Date().toLocaleDateString("en-CA")}`); return text(); })();
 ok(/Dumbbell Bench Press/.test(dayTxt) && /Pendlay/.test(dayTxt), "the day log lists the new sets");
+
+// ── weekly review ──
+await go("#review");
+const rv = await text();
+ok(/Week (\d+ )?review/i.test(rv) && /\bPlan\b/i.test(rv) && /Running/i.test(rv) && /Lifting/i.test(rv) && /Load and recovery/i.test(rv) && /Share summary/i.test(rv),
+  "the weekly review covers the plan, running, lifting, load and recovery");
+ok(await noOverflow(), "the review fits the phone width");
+await shot("11-review");
+await page.getByRole("link", { name: "‹ Week before" }).click(); await page.waitForTimeout(500);
+ok(/^#review\/\d{4}-\d{2}-\d{2}$/.test(await page.evaluate(() => location.hash)) && /review/i.test(await text()), "the review steps back a week");
+if ([0, 1].includes(new Date(`${nyDate(0)}T12:00:00`).getDay())) {
+  await go("#today");
+  ok((await page.locator("a.review-link").count()) === 1, "on Sundays and Mondays, Today links to the weekly review");
+}
 
 // ── 6. run coach ───────────────────────────────────────────────────
 console.log("\n6. Run coach");

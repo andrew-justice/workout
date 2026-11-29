@@ -10,9 +10,10 @@
 //   setQuality        push:pull balance, rep ranges and effort
 //   sleepEffect       runs and lifts after short vs full nights
 //   gainRate          body-weight trend against a lean-gain range
+//   strengthForWeight estimated maxes per pound of body weight (2.2)
 //   projectionTrend / raceSplits   the race projection over time and a split plan for race day
 import { addDays, weekStart, localDate, daysBetween, median, mean, sd, sum, round, clamp, groupBy } from "./util.js";
-import { isRun, isErg, isWalk, isLiftAct, categorize, workingSets, readiness, e1rm, minetti, recentBests, projectRace } from "./analytics.js";
+import { isRun, isErg, isWalk, isLiftAct, categorize, workingSets, readiness, e1rm, minetti, recentBests, projectRace, exerciseHistory } from "./analytics.js";
 import { classify, canon } from "./library.js";
 
 // ════════════════════════════ lifts recorded twice ════════════════════════════
@@ -245,7 +246,7 @@ export function recoveryScore(days, acts, date, settings, form = null) {
 }
 
 // ════════════════════════════ per-run numbers ════════════════════════════
-/** Grade-adjusted metres per heartbeat after the first 10 minutes (aerobic efficiency). */
+/** Grade-adjusted meters per heartbeat after the first 10 minutes (aerobic efficiency). */
 export function streamEfficiency(st) {
   if (!st?.hr || !st?.d || !st?.t) return null;
   let eq = 0, beats = 0;
@@ -259,7 +260,7 @@ export function streamEfficiency(st) {
   }
   return beats > 300 ? eq / beats : null;
 }
-/** Metres per heartbeat from the averages (no hill correction). */
+/** Meters per heartbeat from the averages (no hill correction). */
 export const avgEfficiency = (a) => (a.avgHr && a.moving && a.distance ? (a.distance / a.moving) / (a.avgHr / 60) : null);
 /** An easy run worth judging efficiency on. */
 export const isEasyRun = (a, settings) => isRun(a) && a.workoutType !== 1 && a.avgHr && a.avgHr <= settings.easyCap + 5 && a.moving >= 900 && a.distance > 0;
@@ -355,6 +356,54 @@ export function sleepEffect(acts, sets, days, settings) {
 
 // ════════════════════════════ body ════════════════════════════
 /** Body-weight trend over the last 8 weeks (least squares): lb and % of body weight per month. */
+// ════════════════════════════ strength for your weight ════════════════════════════
+/** Every weigh-in on file, one per day ([{x: date, y: lb}]); Health wins over a hand-logged one on the same day. */
+export function bodyWeights(data) {
+  const m = new Map();
+  for (const e of data.bodyWeights || []) if (+e.weight > 0) m.set(e.date, +e.weight);
+  for (const d of data.days || []) if (d.weight != null) m.set(d.date, +d.weight);
+  return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([x, y]) => ({ x, y }));
+}
+
+/** Body weight around a date: the average of weigh-ins within a week of it, else the nearest within three weeks. */
+export function weightNear(ws, date) {
+  const near = ws.filter((p) => Math.abs(daysBetween(p.x, date)) <= 7);
+  if (near.length) return mean(near.map((p) => p.y));
+  let best = null;
+  for (const p of ws) { const g = Math.abs(daysBetween(p.x, date)); if (g <= 21 && (!best || g < best.g)) best = { g, y: p.y }; }
+  return best ? best.y : null;
+}
+
+/**
+ * Estimated 1RM per pound of body weight, each lift's best session per week, from `from` to `to`.
+ * It only climbs when strength grows faster than weight. Changes compare the first two weeks with the
+ * last two (first and last when there are only two or three). Dumbbell lifts count one dumbbell.
+ */
+export function strengthForWeight(data, keys, from, to) {
+  const ws = bodyWeights(data);
+  if (!ws.length) return null;
+  const pctChange = (pts, f) => { const k = pts.length >= 4 ? 2 : 1; return (mean(pts.slice(-k).map(f)) / mean(pts.slice(0, k).map(f)) - 1) * 100; };
+  const rows = [];
+  for (const key of keys) {
+    const best = new Map();
+    for (const h of exerciseHistory(data.sets, key)) {
+      if (h.date < from || h.date > to || !(h.e1rm > 0)) continue;
+      const wk = weekStart(h.date), cur = best.get(wk);
+      if (!cur || h.e1rm > cur.e1rm) best.set(wk, h);
+    }
+    const pts = [];
+    for (const [wk, h] of [...best.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+      const bw = weightNear(ws, h.date);
+      if (bw) pts.push({ x: wk, date: h.date, e1rm: h.e1rm, bw, y: h.e1rm / bw });
+    }
+    if (pts.length < 2) continue;
+    rows.push({ key, pts, ratio: pts.at(-1).y, e1rm: pts.at(-1).e1rm, bw: pts.at(-1).bw,
+      change: pctChange(pts, (p) => p.y), e1rmChange: pctChange(pts, (p) => p.e1rm), bwChange: pctChange(pts, (p) => p.bw) });
+  }
+  if (!rows.length) return null;
+  return { rows, change: mean(rows.map((r) => r.change)), e1rmChange: mean(rows.map((r) => r.e1rmChange)), bwChange: mean(rows.map((r) => r.bwChange)) };
+}
+
 export function gainRate(points, date) {
   const from = addDays(date, -56);
   const p = points.filter((q) => q.x >= from && q.x <= date && q.y > 0).sort((a, b) => a.x.localeCompare(b.x));

@@ -22,6 +22,7 @@ import * as exercise from "./views/exercise.js";
 import * as log from "./views/log.js";
 import * as settings from "./views/settings.js";
 import * as body from "./views/body.js";
+import * as review from "./views/review.js";
 import { loadMoves } from "./plans/adapt.js";
 import { refreshDerived } from "./derive.js";
 
@@ -41,6 +42,8 @@ const ROUTES = [
   [/^#log\/day\/(\d{4}-\d{2}-\d{2})$/, (m) => [(r) => log.renderDay(r, { date: m[1] }), "log", "Day", true]],
   [/^#settings$/, () => [settings.render, "", "Settings", false]],
   [/^#body$/, () => [body.render, "stats", "Body", false]],
+  [/^#review$/, () => [(r) => review.render(r), "stats", "Review", true]],
+  [/^#review\/(\d{4}-\d{2}-\d{2})$/, (m) => [(r) => review.render(r, { week: m[1] }), "stats", "Review", true]],
 ];
 
 let current = null; // {hash, live, leave}

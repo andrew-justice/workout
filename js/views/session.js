@@ -3,14 +3,14 @@ import { el, clear, toast, haptic, today, uid, fmtNum, sheet, confirmSheet, debo
 import { state, activePlans, saveActiveSession } from "../store.js";
 import { sets as setsDB, kv } from "../db.js";
 import { canon, isWarmup, libraryList, FOCUS_GROUPS, GROUP_LABEL } from "../library.js";
-import { exerciseHistory, nextTarget, computeBests, prKind, e1rm, muscleSets, liftInsights } from "../analytics.js";
+import { exerciseHistory, nextTarget, computeBests, prKind, e1rm, muscleSets, liftInsights, readiness } from "../analytics.js";
 import { equipFor, stepFor } from "../equipment.js";
 import { parseRepRange } from "../plans/lift-plans.js";
 import { startRest, stopRest } from "../rest.js";
 import { unlock } from "../audio.js";
 import { stepper, autocomplete, icon, emptyState } from "./common.js";
 import { sparkline, hbars } from "../charts.js";
-import { setCheck } from "../data.js";
+import { setCheck, loadAll } from "../data.js";
 
 let history = new Map();   // canon name → per-date history (before this session)
 let bests = new Map();
@@ -35,6 +35,24 @@ async function deloadKeys(all) {
 
 const superTag = (notes) => (String(notes || "").match(/^([A-D][1-3])\b/) || [])[1] || "";
 
+/** The weight a target puts in the set rows ("" when there's none). */
+function weightStr(tgt, it) {
+  const w = tgt?.weight !== undefined && tgt?.weight !== "" ? tgt.weight : it.targetWeight;
+  const n = parseFloat(w);
+  return isFinite(n) ? String(n) : "";
+}
+const blankSet = (weight) => ({ reps: "", weight, rpe: state.settings.defaultRPE || "", done: false, dbId: null, pr: null });
+
+/** "easy" or "recover" when today's readiness says to back off (and the setting allows it), else null. */
+export async function readyLevel(date = today()) {
+  if (state.settings.readyLifts === "off") return null;
+  const data = await loadAll();
+  const lvl = readiness(data.days, data.acts, date, state.settings).level;
+  return lvl === "bad" ? "recover" : lvl === "warn" ? "easy" : null;
+}
+/** Sets for one exercise on a low-readiness day: Recover caps at 2, Go easy drops one (never below 2). */
+export const trimSets = (n, level) => (level === "recover" ? Math.min(n, 2) : level === "easy" && n >= 3 ? n - 1 : n);
+
 export async function startSession(planName, dayName, { setsOverride = null, planSessionId = null } = {}) {
   const day = activePlans()[planName]?.[dayName];
   if (!day) { toast("That plan day doesn't exist anymore"); location.hash = "#lift"; return; }
@@ -45,17 +63,26 @@ export async function startSession(planName, dayName, { setsOverride = null, pla
   unlock();
   state.activeSession = { id: uid(), planName, dayName, date: today(), startedAt: Date.now(), notes: "", setsOverride, planSessionId, exercises: [] };
   const deload = await deloadKeys(await loadHistory());
+  const level = await readyLevel().catch(() => null);
+  if (level) state.activeSession.ready = { level, on: true };
   const inc = +state.settings.weightIncrement || 5;
   state.activeSession.exercises = [...day].sort((a, b) => (a.order ?? 99) - (b.order ?? 99)).map((it, i) => {
     const warm = isWarmup(it.exercise);
     const planned = parseInt(it.targetSets, 10) || 3;
     // The run plan says "3 sets" or "2 sets" per week; that caps each exercise, it never adds sets.
     const n = warm ? 1 : Math.min(10, setsOverride ? Math.min(planned, setsOverride) : planned);
-    const tgt = warm ? null : nextTarget(it, history.get(canon(it.exercise)) || [], inc, { equip: equipFor(it.exercise), deload: deload.has(canon(it.exercise)) });
-    const w = tgt?.weight !== undefined && tgt?.weight !== "" ? tgt.weight : it.targetWeight;
-    const numW = parseFloat(w);
-    return { ...it, warm, open: i === (warm ? 1 : 0) || (i === 1 && day.length > 1 && isWarmup(day[0].exercise)), target: tgt,
-      sets: Array.from({ length: n }, () => ({ reps: "", weight: isFinite(numW) ? String(numW) : "", rpe: state.settings.defaultRPE || "", done: false, dbId: null, pr: null })) };
+    const hist = history.get(canon(it.exercise)) || [];
+    const opts = { equip: equipFor(it.exercise), deload: deload.has(canon(it.exercise)) };
+    const tgt = warm ? null : nextTarget(it, hist, inc, opts);
+    // Low readiness: fewer sets and a held or lighter weight. A reset week is light already, so it keeps its weight.
+    let alt = null;
+    if (level && !warm) {
+      const tt = tgt?.deload ? tgt : nextTarget(it, hist, inc, { ...opts, ready: level });
+      alt = { full: { n, target: tgt }, trim: { n: trimSets(n, level), target: tt } };
+    }
+    const use = alt ? alt.trim : { n, target: tgt };
+    return { ...it, warm, open: i === (warm ? 1 : 0) || (i === 1 && day.length > 1 && isWarmup(day[0].exercise)), target: use.target, alt,
+      sets: Array.from({ length: use.n }, () => blankSet(weightStr(use.target, it))) };
   });
   const first = state.activeSession.exercises.findIndex((e) => !e.warm);
   state.activeSession.exercises.forEach((e, i) => { e.open = i === first; });
@@ -81,6 +108,7 @@ export async function render(root) {
     el("div", { class: "eyebrow" }, `${s.planName}${s.setsOverride ? ` · ${s.setsOverride}-set week` : ""}`),
     el("h1", { class: "page-title tight" }, s.dayName),
     el("div", { class: "session-meta" }, clock, el("span", {}, `${done}/${total} sets`), el("span", {}, `${fmtNum(vol)} lb`))));
+  if (s.ready) root.appendChild(readyBanner(s, root));
 
   const list = el("div", { class: "ex-list" });
   s.exercises.forEach((ex, i) => list.appendChild(exerciseCard(ex, i, root)));
@@ -95,13 +123,41 @@ export async function render(root) {
   root.appendChild(el("button", { class: "btn ghost full", onclick: abandon }, "Close without finishing"));
 }
 
+/** Low-readiness day: what was trimmed, with a switch back to the full session (and back again). */
+function readyBanner(s, root) {
+  const rec = s.ready.level === "recover";
+  const cut = s.exercises.some((e) => e.alt && e.alt.trim.n < e.alt.full.n);
+  const msg = s.ready.on
+    ? (rec ? "Recovery day: at most 2 sets per exercise, about 10% lighter." : cut ? "Go-easy day: one set fewer per exercise, no weight increases." : "Go-easy day: no weight increases today.")
+    : `Full session, though readiness says ${rec ? "recover" : "go easy"}.`;
+  return el("div", { class: `ready-banner lvl-${rec ? "bad" : "warn"}`, role: "status" },
+    icon(s.ready.on ? "heart" : "alert"), el("span", { class: "grow" }, msg),
+    el("button", { class: "link-btn", onclick: () => toggleReady(root) }, s.ready.on ? "Use full session" : "Trim it again"));
+}
+
+async function toggleReady(root) {
+  const s = state.activeSession;
+  s.ready.on = !s.ready.on;
+  for (const ex of s.exercises) {
+    if (!ex.alt) continue;
+    const want = s.ready.on ? ex.alt.trim : ex.alt.full, other = s.ready.on ? ex.alt.full : ex.alt.trim;
+    const nw = weightStr(want.target, ex), ow = weightStr(other.target, ex);
+    ex.target = want.target;
+    for (const st of ex.sets) if (!st.done && st.weight === ow) st.weight = nw; // leave weights you typed alone
+    while (ex.sets.length < want.n) ex.sets.push(blankSet(nw));
+    while (ex.sets.length > want.n && !ex.sets.at(-1).done && !ex.sets.at(-1).reps) ex.sets.pop();
+  }
+  await saveActiveSession();
+  repaint(root);
+}
+
 function exerciseCard(ex, idx, root) {
   const card = el("article", { class: `ex ${ex.open ? "open" : ""} ${ex.warm ? "warm" : ""}` });
   const doneN = ex.sets.filter((x) => x.done).length;
   const tag = superTag(ex.notes);
   const head = el("button", { class: "ex-head", "aria-expanded": String(!!ex.open), onclick: () => { ex.open = !ex.open; saveActiveSession(); rerender(card, ex, idx, root); } },
     el("span", { class: "ex-name" }, tag ? el("span", { class: "ss-tag" }, tag) : null, ex.exercise),
-    el("span", { class: "ex-meta" }, ex.warm ? (ex.targetReps || "") : `${ex.sets.length} × ${ex.targetReps || "—"}${ex.targetWeight && ex.targetWeight !== "BW" ? ` @ ${ex.targetWeight}` : ex.targetWeight === "BW" ? " · BW" : ""}`),
+    el("span", { class: "ex-meta" }, ex.warm ? (ex.targetReps || "") : `${ex.sets.length} × ${ex.targetReps || "—"}${ex.targetWeight === "BW" ? " · BW" : weightStr(ex.target, ex) ? ` @ ${weightStr(ex.target, ex)}` : ""}`),
     el("span", { class: `ex-count ${doneN === ex.sets.length && doneN ? "all" : ""}` }, ex.warm ? "" : `${doneN}/${ex.sets.length}`));
   card.appendChild(head);
   if (!ex.open) return card;

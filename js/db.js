@@ -168,7 +168,8 @@ export async function exportAll() {
     const req = st.openCursor();
     req.onsuccess = () => {
       const c = req.result;
-      if (c) { if (c.key !== "strava") kvAll[c.key] = c.value; c.continue(); } else resolve();
+      // Strava keys never leave the phone; the cached forecast is refetched on demand.
+      if (c) { if (c.key !== "strava" && c.key !== "weather") kvAll[c.key] = c.value; c.continue(); } else resolve();
     };
     req.onerror = () => reject(req.error);
   });

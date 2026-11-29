@@ -94,7 +94,12 @@ export function prKind(bests, name, weight, reps) {
  * opts.equip ("db" | "bb" | "kb") keeps every weight on a setting the gear has, and turns "add weight"
  * into a rep/tempo target once the gear tops out; opts.deload asks for a ~10% lighter reset week.
  */
-export function nextTarget(item, history, inc = 5, { equip = null, deload = false } = {}) {
+/**
+ * Today's target for one exercise from its history. `equip` snaps weights to what the gear can be set to,
+ * `deload` gives a stalled lift its lighter reset week, and `ready` ("easy" | "recover") holds or lightens
+ * the weight on a low-readiness day.
+ */
+export function nextTarget(item, history, inc = 5, { equip = null, deload = false, ready = null } = {}) {
   const range = parseRepRange(item.targetReps);
   const last = history.at(-1);
   const planned = item.targetWeight;
@@ -120,6 +125,15 @@ export function nextTarget(item, history, inc = 5, { equip = null, deload = fals
   const rpes = working.map((s) => +s.rpe).filter((x) => x > 0);
   const hardest = rpes.length ? Math.max(...rpes) : null;
   const repsTxt = working.map((s) => s.reps).join("/");
+  if (ready === "recover" && w > 0) {
+    let rw = equip ? snap(w * 0.9, equip) : Math.round((w * 0.9) / inc) * inc;
+    if (!(rw < w)) rw = down(w);
+    return { text: `Recovery day: ${rw} × ${rangeTxt}, about 10% lighter. Stop 3 reps short of failure`, weight: rw, ready: true };
+  }
+  if (ready === "easy" && w > 0) {
+    const hw = anyLow && hardest != null && hardest >= 9.5 ? down(w) : w;
+    return { text: `Go-easy day: ${hw} × ${rangeTxt}. Match last time (${repsTxt}) with 2 reps in reserve; add weight next session`, weight: hw, ready: true };
+  }
   if (allTop && (hardest == null || hardest <= 9.5)) {
     const nw = w ? up(w) : w;
     if (w && nw == null) return { text: `Top of the range at ${w}, the most your ${EQUIP_LABEL[equip]} go. Keep ${w}: push past ${range.hi} reps, lower over 3–4 s, or pause a second in the stretch`, weight: w, cap: true };
@@ -404,10 +418,10 @@ export function readiness(days, acts, date, settings) {
   if (!res.rhr && !res.hrv && !res.sleep) { res.level = "unknown"; res.advice = "Paste your Health data to see readiness."; return res; }
   if (rhrRule || score >= 2.5) {
     res.level = "bad";
-    res.advice = `Recovery day. Plan rule: resting HR 5+ above baseline for 3 days → swap any quality run for an easy 30–40 min at HR ≤${settings.easyCap}, lift at 2 sets, and check sleep and food.`;
+    res.advice = `Recovery day. Plan rule: resting HR 5+ above baseline for 3 days → swap any quality run for an easy 30–40 min at HR ≤${settings.easyCap}, lift at 2 sets${settings.readyLifts === "off" ? "" : " about 10% lighter"}, and check sleep and food.`;
   } else if (score >= 1) {
     res.level = "warn";
-    res.advice = `Train, but keep it honest: easy runs at HR ≤${settings.easyCap}, and cut a quality session to its first half if the effort feels high.`;
+    res.advice = `Train, but keep it honest: easy runs at HR ≤${settings.easyCap}, and cut a quality session to its first half if the effort feels high.${settings.readyLifts === "off" ? "" : " Lifts: one set fewer, no weight increases."}`;
   } else { res.level = "good"; res.advice = "All markers normal. Train as planned."; }
   return res;
 }
