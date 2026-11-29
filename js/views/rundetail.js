@@ -4,7 +4,7 @@ import { state } from "../store.js";
 import { loadAll } from "../data.js";
 import { isConnected, fetchDetail, getStreams } from "../strava.js";
 import { analyzeRun, isRun } from "../analytics.js";
-import { xyChart, downsample, segBar, chartCard } from "../charts.js";
+import { xyChart, downsample, segBar, chartCard, routeMap } from "../charts.js";
 import { section, statTile, gradeChip, backLink, emptyState, icon } from "./common.js";
 import { plannedFor } from "./run.js";
 import { refreshDerived } from "../derive.js";
@@ -23,8 +23,11 @@ export async function render(root, { id }) {
   root.appendChild(el("div", { class: "page-head" },
     el("div", { class: "eyebrow" }, `${fmtLong(act.date)}${time ? ` · ${time}` : ""} · ${act.sport}`),
     el("h1", { class: "page-title tight" }, act.name)));
+  // The route's shape, Strava-style: drawn from the activity's summary line, with no map service involved.
+  const route = act.poly ? routeMap(act.poly, { w: 360, h: 190, pad: 18, label: `${act.name}: route`, cls: "route-big" }) : null;
+  if (route) root.appendChild(el("div", { class: "route-hero" }, route));
 
-  const tiles = el("div", { class: "tiles three" });
+  const tiles = el("div", { class: "tiles three stat-grid" });
   const paint = () => {
     clear(tiles);
     const erg = ergSessions([act])[0];
@@ -38,7 +41,7 @@ export async function render(root, { id }) {
       run && (act.drv?.cad || act.cadence) ? ["Cadence", String(act.drv?.cad || Math.round(act.cadence * 2)), "spm"] : null,
       run && act.drv?.ef ? ["Efficiency", act.drv.ef.toFixed(2), "m per beat"] : null,
       run && act.drv?.hrr ? ["HR recovery", `−${act.drv.hrr.hrr}`, "bpm in 60 s"] : null,
-      erg?.watts ? ["Power", String(Math.round(erg.watts)), "W avg"] : null,
+      erg?.watts ? ["Power", String(Math.round(erg.watts)), erg.estimated ? "W avg, from pace" : "W avg"] : null,
       erg?.split ? ["Split", fmtDur(erg.split), erg.splitLabel] : null,
       act.drv?.load ? ["Load", String(Math.round(act.drv.load)), "TRIMP"] : null,
       act.calories ? ["Energy", fmtNum(act.calories), "kcal"] : null,

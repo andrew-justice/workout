@@ -308,17 +308,64 @@ let WEEKS;
 export function weeks() { return (WEEKS ||= buildWeeks()); }
 export function resetPlanCache() { WEEKS = null; }
 
+/**
+ * The plan week for a date, after any change accepted from the weekly review (state.planAdjust: {monday: {type, from}}):
+ *   repeat  the week runs an earlier week's sessions again (hold instead of stepping up)
+ *   swap    the week trades places with another (a down week brought forward)
+ *   ease    quality runs cut to about two thirds, the long run about 20% shorter, lifts at 2 sets
+ *   longer  the long run gets 5 more minutes
+ */
 export function weekFor(iso) {
   const mon = weekStart(iso);
-  return weeks().find((w) => w.monday === mon) || null;
+  const own = weeks().find((w) => w.monday === mon) || null;
+  const adj = (state.planAdjust || {})[mon];
+  if (!own || !adj) return own;
+  const src = adj.type === "repeat" || adj.type === "swap" ? weeks().find((w) => w.monday === adj.from) || own : own;
+  const focus = { repeat: `Repeat of ${fmtShortIso(src.monday)}'s week: ${src.focus}`, swap: src.down ? `Down week, brought forward. ${src.focus}` : `Moved back a week. ${src.focus}`,
+    ease: `Eased: quality cut to about two thirds, the long run 20% shorter, lifts at 2 sets. ${own.focus}`, longer: `${own.focus} Long run 5 minutes longer.` }[adj.type] || own.focus;
+  return { ...src, n: own.n, monday: mon, adjusted: adj, focus };
 }
+const fmtShortIso = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 export function phaseFor(iso) { return PHASES.find((ph) => iso >= ph.start && iso <= ph.end) || null; }
 
-/** The plan as written for a local date (each session gets a stable id "date#i"). */
+/** The plan for a local date, with any accepted week change (each session gets a stable id "date#i"). */
 function baseSessions(iso) {
   const w = weekFor(iso);
   if (!w) return [];
-  return (w.days[weekday(iso)] || []).map((s, i) => ({ ...s, id: `${iso}#${i}`, date: iso, week: w.n, down: w.down }));
+  const list = (w.days[weekday(iso)] || []).map((s, i) => ({ ...s, id: `${iso}#${i}`, date: iso, week: w.n, down: w.down }));
+  const t = w.adjusted?.type;
+  return t === "ease" ? list.map(eased) : t === "longer" ? list.map(longer) : list;
+}
+
+const isMainRep = (st) => st.kind === "work" && !/^(Stride|Pickup|Sprint)/.test(st.label);
+/** An eased session: lifts at 2 sets, quality runs at about two thirds of the reps, long runs about 20% shorter. */
+function eased(s) {
+  if (s.kind === "lift" && s.sets > 2) return { ...s, sets: 2, mins: 32, title: s.title.replace(/\d+ sets/, "2 sets"), detail: `${s.detail} Eased week: 2 sets.` };
+  if (s.kind !== "run" || !s.steps?.length) return s;
+  if (s.type === "long") {
+    const m = Math.max(30, Math.round(((s.run - 3) * 0.8) / 5) * 5);
+    return { ...s, title: s.title.replace(/\d+ min/, `${m} min`), run: m + 3, steps: longRun(m).steps, detail: `${s.detail} Eased week: about 20% shorter.` };
+  }
+  const reps = s.steps.map((st, i) => (isMainRep(st) ? i : -1)).filter((i) => i >= 0);
+  if (!s.key || s.type === "check" || !reps.length) return s; // the aerobic check stays comparable
+  const keep = Math.max(2, Math.round((reps.length * 2) / 3));
+  if (reps.length <= 2) { // one or two long blocks: each two thirds as long
+    const was = s.steps[reps[0]].sec, sec = Math.max(300, Math.round((was * 2) / 3 / 60) * 60);
+    return { ...s, run: s.run - Math.round(((was - sec) * reps.length) / 60), steps: s.steps.map((st, k) => (reps.includes(k) ? { ...st, sec } : st)),
+      title: s.title.replace(`${Math.round(was / 60)} min`, `${sec / 60} min`), detail: `Eased week: ${sec / 60} min instead of ${Math.round(was / 60)}. ${s.detail}` };
+  }
+  const cut = new Set();
+  for (const i of reps.slice(keep)) { cut.add(i); if (s.steps[i - 1]?.kind === "rec") cut.add(i - 1); }
+  const steps = s.steps.filter((_, k) => !cut.has(k)).map((st) => ({ ...st, label: st.label.replace(new RegExp(`(\\d+)/${reps.length}$`), `$1/${keep}`) }));
+  const dropped = [...cut].reduce((a, k) => a + (s.steps[k].sec || 0), 0);
+  return { ...s, steps, run: s.run - Math.round(dropped / 60), title: s.title.replace(`${reps.length} ×`, `${keep} ×`),
+    detail: `Eased week: ${keep} of the ${reps.length} reps. ${s.detail}` };
+}
+/** The long run, five minutes longer. */
+function longer(s) {
+  if (s.type !== "long" || !s.steps?.length) return s;
+  const m = s.run - 3 + 5;
+  return { ...s, title: s.title.replace(/\d+ min/, `${m} min`), run: m + 3, steps: longRun(m).steps, detail: `${s.detail} Five minutes longer than written: last week earned it.` };
 }
 
 /**
@@ -346,7 +393,7 @@ function ergSwap(s, sw) {
   const mins = Math.max(20, Math.round((s.run || s.mins || 30) / 5) * 5);
   const hard = s.key && !["long", "easy", "check", "rw"].includes(s.type);
   const why = sw.reason ? `${sw.reason}, so ` : "";
-  return { ...s, kind: "erg", optional: false, steps: null, mins, swap: { kind: s.kind, type: s.type, title: s.title, reason: sw.reason || "" },
+  return { ...s, kind: "erg", optional: false, steps: null, runSteps: s.steps || null, mins, swap: { kind: s.kind, type: s.type, title: s.title, reason: sw.reason || "" },
     title: `BikeErg ${mins} min · for ${s.title}`,
     detail: hard
       ? `${why}the BikeErg instead: 10 min easy → the run's work and recovery by heart rate (bike HR runs about 5–10 beats lower than running, so aim for the bottom of each band) → easy to ${mins} min.`

@@ -140,6 +140,8 @@ export function normalize(a, prev = {}) {
     workoutType: a.workout_type ?? null,
     trainer: !!a.trainer,
     device: a.device_name || prev.device || "",
+    // The route's shape (Google-encoded, simplified); "" for indoor workouts, undefined until a sync has seen it.
+    poly: a.map ? a.map.summary_polyline || "" : prev.poly,
     syncedAt: Date.now(),
   };
 }
@@ -190,7 +192,9 @@ export async function sync({ full = false, onProgress = () => {} } = {}) {
   if (!c.refreshToken) throw new StravaError("Connect Strava in Settings first.");
   const existing = new Map((await actDB.all()).map((a) => [a.id, a]));
   const days = state.settings.stravaHistoryDays || 365;
-  const after = (!full && c.lastActivityEpoch) ? c.lastActivityEpoch - 3 * 86400 : Math.floor(Date.now() / 1000) - days * 86400;
+  // 2.5 keeps each route's shape: one full re-list picks them up for activities synced before it.
+  const routes = !c.routesAt && [...existing.values()].some((a) => a.poly === undefined);
+  const after = (!full && !routes && c.lastActivityEpoch) ? c.lastActivityEpoch - 3 * 86400 : Math.floor(Date.now() / 1000) - days * 86400;
   onProgress("Fetching activities…");
   const got = [];
   for (let page = 1; page <= 15; page++) {
@@ -207,7 +211,7 @@ export async function sync({ full = false, onProgress = () => {} } = {}) {
     return r;
   });
   if (recs.length) await actDB.bulkPut(recs);
-  await setCfg({ lastSyncAt: Date.now(), lastActivityEpoch: maxEpoch });
+  await setCfg({ lastSyncAt: Date.now(), lastActivityEpoch: maxEpoch, ...(routes || full ? { routesAt: Date.now() } : {}) });
 
   // Details (laps, mile splits, best efforts) for recent runs; streams for the newest few.
   const all = [...existing.values(), ...recs].reduce((m, a) => m.set(a.id, { ...(m.get(a.id) || {}), ...a }), new Map());
@@ -220,7 +224,10 @@ export async function sync({ full = false, onProgress = () => {} } = {}) {
     onProgress(`Run details ${++details}…`);
     try { await fetchDetail(r.id); } catch (e) { if (e.status === 429) break; }
   }
-  for (const r of runs.slice(0, 4)) {
+  // Heart rate for the newest watch-recorded lifts too: it shows set by set on the day's log.
+  const lifts = [...all.values()].filter((a) => ["WeightTraining", "Crossfit", "Workout"].includes(a.sport) && a.hasHr && a.startEpoch > Date.now() / 1000 - 21 * 86400)
+    .sort((a, b) => b.start.localeCompare(a.start));
+  for (const r of [...runs.slice(0, 4), ...lifts.slice(0, 3)]) {
     try { await getStreams(r.id); } catch (e) { if (e.status === 429) break; }
   }
   return { added, updated, details, total: all.size };

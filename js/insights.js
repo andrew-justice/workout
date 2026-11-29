@@ -11,6 +11,7 @@
 //   sleepEffect       runs and lifts after short vs full nights
 //   gainRate          body-weight trend against a lean-gain range
 //   strengthForWeight estimated maxes per pound of body weight (2.2)
+//   strainOf / strainTarget, usualRange, fitnessAge (2.4)
 //   projectionTrend / raceSplits   the race projection over time and a split plan for race day
 import { addDays, weekStart, localDate, daysBetween, median, mean, sd, sum, round, clamp, groupBy } from "./util.js";
 import { isRun, isErg, isWalk, isLiftAct, categorize, workingSets, readiness, e1rm, minetti, recentBests, projectRace, exerciseHistory } from "./analytics.js";
@@ -294,11 +295,16 @@ export function weeklyMean(items, dateOf, valOf, from, to) {
 }
 
 /** BikeErg and RowErg sessions with power and split. */
+/**
+ * Erg sessions with machine, watts and split. Without power from Strava, watts come from the PM5's own
+ * pace formula (watts = 2.8 / pace³, pace in seconds per meter; a BikeErg meter counts half a RowErg meter).
+ */
 export function ergSessions(acts, from = "0000") {
   return acts.filter((a) => isErg(a) && !isWalk(a) && a.date >= from && a.moving >= 300).map((a) => {
     const bike = /ride|bike/i.test(`${a.sport} ${a.name}`);
-    return { a, machine: bike ? "BikeErg" : "RowErg", watts: a.watts || null, split: a.distance > 0 ? a.moving / (a.distance / (bike ? 1000 : 500)) : null,
-      splitLabel: bike ? "/1000 m" : "/500 m", min: a.moving / 60 };
+    const est = !a.watts && a.distance > 0 ? 2.8 / (a.moving / (a.distance / (bike ? 2 : 1))) ** 3 : null;
+    return { a, machine: bike ? "BikeErg" : "RowErg", watts: a.watts || (est && est < 2000 ? est : null), estimated: !a.watts && !!est,
+      split: a.distance > 0 ? a.moving / (a.distance / (bike ? 1000 : 500)) : null, splitLabel: bike ? "/1000 m" : "/500 m", min: a.moving / 60 };
   });
 }
 
@@ -356,6 +362,49 @@ export function sleepEffect(acts, sets, days, settings) {
 
 // ════════════════════════════ body ════════════════════════════
 /** Body-weight trend over the last 8 weeks (least squares): lb and % of body weight per month. */
+// ════════════════════════════ strain, usual ranges, fitness age (2.4) ════════════════════════════
+export const STRAIN_K = 80;
+/** A day's load (TRIMP) on a 0–21 scale like Whoop's strain: quick to climb, slow to top out (80 → 13, 150 → 18). */
+export const strainOf = (load) => round(21 * (1 - Math.exp(-(load || 0) / STRAIN_K)), 1);
+/** Today's strain range from the morning's recovery score: build, hold or restore. */
+export function strainTarget(level) {
+  return { good: { lo: 14, hi: 18, label: "Build" }, warn: { lo: 10, hi: 14, label: "Hold" }, bad: { lo: 0, hi: 10, label: "Restore" } }[level] || null;
+}
+
+/** Your usual range for a daily value: mean ± 1 SD over the `n` days before `to` (null under 10 days). */
+export function usualRange(values, to, n = 60) {
+  const v = values.filter((p) => p.x < to && p.x >= addDays(to, -n)).map((p) => p.y);
+  if (v.length < 10) return null;
+  const m = mean(v), s = sd(v) || 0;
+  return { lo: m - s, hi: m + s, mean: m, n: v.length };
+}
+
+// HUNT3 Fitness Study (NTNU CERG): average VO₂ max of healthy adults by age group, mL/kg/min.
+export const VO2_NORMS = { male: [[25, 54], [35, 49], [45, 47], [55, 42], [65, 39], [75, 34]], female: [[25, 43], [35, 40], [45, 38], [55, 34], [65, 31], [75, 27]] };
+/** The HUNT average VO₂ max at an age, interpolated between age groups. */
+export function vo2Norm(age, sex) {
+  const t = VO2_NORMS[sex];
+  if (!t || !(age > 0)) return null;
+  const a = clamp(age, 20, 90);
+  let i = t.findIndex((row, k) => k < t.length - 1 && a >= row[0] && a <= t[k + 1][0]);
+  if (i < 0) i = a < t[0][0] ? 0 : t.length - 2;
+  const [a1, v1] = t[i], [a2, v2] = t[i + 1];
+  return v1 + ((a - a1) / (a2 - a1)) * (v2 - v1);
+}
+/** Fitness age: the age at which the average healthy adult in the HUNT study has this VO₂ max (20–90). */
+export function fitnessAge(vo2, sex) {
+  const t = VO2_NORMS[sex];
+  if (!t || !(vo2 > 0)) return null;
+  for (let i = 0; i < t.length - 1; i++) {
+    const [a1, v1] = t[i], [a2, v2] = t[i + 1];
+    if (vo2 <= v1 && vo2 >= v2) return Math.round(a1 + ((v1 - vo2) / (v1 - v2)) * (a2 - a1));
+  }
+  // Past either end, carry on at that end's rate of decline.
+  const [lo, hi] = vo2 > t[0][1] ? [t[0], t[1]] : [t.at(-2), t.at(-1)];
+  const perYear = (lo[1] - hi[1]) / (hi[0] - lo[0]);
+  return Math.round(clamp(lo[0] + (lo[1] - vo2) / perYear, 20, 90));
+}
+
 // ════════════════════════════ strength for your weight ════════════════════════════
 /** Every weigh-in on file, one per day ([{x: date, y: lb}]); Health wins over a hand-logged one on the same day. */
 export function bodyWeights(data) {

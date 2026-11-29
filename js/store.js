@@ -40,6 +40,10 @@ export const DEFAULT_SETTINGS = {
   equipDbMin: 10, equipDbMax: 90, equipDbStep: 5,
   equipBbMin: 20, equipBbMax: 180, equipBbStep: 5,
   equipKb: "8, 12, 20, 25, 30, 35, 40",
+  // you (for fitness age) and sleep
+  birthYear: "",
+  sex: "",
+  sleepNeed: 480, // minutes, before hard days and sleep debt add to it
   // data
   stravaHistoryDays: 365,
 };

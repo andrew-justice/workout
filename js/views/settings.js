@@ -157,6 +157,14 @@ async function healthSection(root) {
     vo2s.length ? el("div", { class: "list" }, vo2s.slice(0, 5).map((d) => el("div", { class: "list-row" },
       el("span", { class: "grow" }, `${fmtDay(d.date)} · ${fmtNum(d.vo2, 1)} ml/kg/min`),
       el("button", { class: "link-btn danger", onclick: async () => { await saveHealthValue(d.date, "vo2", null); emit("data"); repaint(root); } }, "Delete")))) : null));
+  const needOpts = [420, 435, 450, 465, 480, 495, 510, 525, 540].map((m) => [m, `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}`]);
+  sec.appendChild(el("div", { class: "card form", id: "you" },
+    el("h4", {}, "You and your sleep"),
+    el("p", { class: "muted small" }, "Birth year and sex turn VO₂ max into a fitness age (against the HUNT study's averages for your age). Sleep need is your baseline; hard days and recent short nights add to it. All of this stays on this phone."),
+    el("div", { class: "grid2" },
+      field("Birth year", num("birthYear", { min: 1920, max: 2015 })),
+      field("Sex, for the age norms", select("sex", [["", "—"], ["male", "Male"], ["female", "Female"]]))),
+    field("Baseline sleep need", select("sleepNeed", needOpts), "8:00 suits most adults in training; lower it if you wake rested on less.")));
   return sec;
 }
 
@@ -349,7 +357,7 @@ async function dataSection(root) {
   sec.appendChild(el("div", { class: "card" },
     el("p", { class: "small" }, `Everything lives in this app: ${fmtNum(n.sets)} sets, ${fmtNum(n.activities)} activities and ${fmtNum(n.health)} Health days on this phone. Nothing needs exporting.`),
     el("h4", {}, "CSV backup"),
-    el("p", { class: "muted small" }, "Saves your lifts, activities, Health days, weigh-ins, measurements and plans as CSV files that open in Excel or Numbers. Keep a copy in OneDrive now and then. Progress photos export from the Body page."),
+    el("p", { class: "muted small" }, "Saves your lifts, activities, Health days, weigh-ins, measurements, plans, journal and experiments as CSV files that open in Excel or Numbers. Keep a copy in OneDrive now and then. Progress photos export from the Body page."),
     el("p", { class: "small" }, meta ? `Last backup ${timeAgo(meta.at)} (${fmtNum(meta.sets)} sets).` : "No backup yet."),
     el("div", { class: "btn-row" },
       el("button", { class: "btn accent", onclick: async () => { await exportCsvBackup(); repaint(root); } }, "Export CSV backup"),

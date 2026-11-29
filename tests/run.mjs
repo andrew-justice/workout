@@ -364,6 +364,72 @@ ok(adapt.missed[0] === "2026-12-15 Husky fartlek 6 × 1 min" && adapt.best[0] ==
 ok(adapt.there.some((x) => x.movedFrom === "2026-12-15") && !adapt.there.some((x) => /Husky easy run/.test(x.title)) && !adapt.origin.some((x) => /fartlek/.test(x)) && adapt.back.some((x) => /fartlek/.test(x)),
   `moving it replaces that day's easy run instead of stacking, and it can go back (${adapt.there.map((x) => x.title).join(" + ")})`);
 
+// plan changes from the weekly review (2.3)
+const adj = await page.evaluate(async () => {
+  const ad = await import(new URL("js/plans/adapt.js", location.href).href);
+  const rp = await import(new URL("js/plans/run-plan.js", location.href).href);
+  const t = (d) => rp.sessionsFor(d).map((x) => x.title).join(" + ");
+  const wk = () => ({ mon: t("2026-12-14"), tue: t("2026-12-15"), sat: t("2026-12-19"), sun: t("2026-12-20"), min: rp.plannedRunMinutes("2026-12-14") });
+  const before = wk();
+  await ad.adjustWeek("2026-12-14", { type: "ease" });
+  const eased = { ...wk(), reps: rp.sessionsFor("2026-12-15").find((x) => x.key).steps.filter((x) => x.kind === "work").length };
+  await ad.adjustWeek("2026-12-14", { type: "longer" });
+  const longer = t("2026-12-20");
+  await ad.adjustWeek("2026-12-14", null);
+  await ad.adjustWeek("2026-11-30", { type: "swap", from: "2026-12-07" });
+  const swap = { down: rp.weekFor("2026-11-30").down, sat: t("2026-12-05"), later: t("2026-12-12"), laterDown: rp.weekFor("2026-12-07").down };
+  await ad.adjustWeek("2026-11-30", null);
+  const undone = { sat: t("2026-12-05"), down: rp.weekFor("2026-11-30").down, laterDown: rp.weekFor("2026-12-07").down };
+  await ad.adjustWeek("2026-12-21", { type: "repeat", from: "2026-12-14" });
+  const repeat = t("2026-12-22");
+  await ad.adjustWeek("2026-12-21", null);
+  // suggestions from made-up weeks: nothing done; Recover all week; everything done and easy
+  const u = await import(new URL("js/util.js", location.href).href);
+  const s = { easyCap: 145, thrLo: 158, thrHi: 168, k5Lo: 165, k5Hi: 175, maxHR: 184 };
+  const days = (rhrLate) => Array.from({ length: 50 }, (_, k) => { const date = u.addDays("2026-11-01", k); return { date, rhr: date >= "2026-12-14" ? rhrLate : 55, hrv: 50, sleepMin: 450 }; });
+  const pack = (acts, ds) => ({ acts, sets: [], days: ds, checks: {}, actsByDate: u.groupBy(acts, (a) => a.date), setsByDate: new Map() });
+  const run = (date, min, hr) => ({ id: `r${date}`, sport: "Run", name: "Run", date, start: `${date}T07:00:00`, startEpoch: 0, moving: min * 60, elapsed: min * 60, distance: min * 160, avgHr: hr });
+  const sug = (data) => ad.suggestAdjustments(data, "2026-12-14", "2026-12-20", s).map((x) => `${x.type}${x.from ? `:${x.from}` : ""}`).join();
+  return {
+    before, eased, longer, swap, undone, repeat,
+    missed: sug(pack([], days(55))), strained: sug(pack([], days(64))),
+    good: sug(pack([run("2026-12-15", 30, 150), run("2026-12-19", 40, 160), run("2026-12-20", 58, 138)], days(55))),
+  };
+});
+ok(adj.eased.mon === "Lift A · 2 sets" && /Husky fartlek 4 × 1 min/.test(adj.eased.tue) && adj.eased.reps === 4 && /5K-pace reps · 4 × 2 min/.test(adj.eased.sat) && /Long run 45 min/.test(adj.eased.sun) && adj.eased.min < adj.before.min,
+  `an eased week: 2-set lifts, two thirds of the reps, a 20% shorter long run (${adj.before.min} → ${adj.eased.min} run min)`);
+ok(/Long run 60 min/.test(adj.longer) && /Husky fartlek 6 × 1 min/.test(adj.repeat), `“longer” adds 5 min (${adj.longer.split(" + ")[0]}); “repeat” runs the earlier week again (${adj.repeat})`);
+ok(adj.swap.down && /Aerobic check/.test(adj.swap.sat) && /Threshold · 15 min/.test(adj.swap.later) && !adj.swap.laterDown && /Threshold · 15 min/.test(adj.undone.sat) && !adj.undone.down && adj.undone.laterDown,
+  "bringing the down week forward swaps the two weeks, and undo restores both");
+ok(adj.missed === "repeat:2026-12-14" && adj.strained === "swap:2027-01-04" && adj.good === "longer",
+  `suggestions: missed key runs → ${adj.missed}; a week of Recover days → ${adj.strained}; all done and easy → ${adj.good}`);
+const erg = await page.evaluate(async () => {
+  const { loadAll } = await import(new URL("js/data.js", location.href).href);
+  const ec = await import(new URL("js/ergcoach.js", location.href).href);
+  const ad = await import(new URL("js/plans/adapt.js", location.href).href);
+  const rp = await import(new URL("js/plans/run-plan.js", location.href).href);
+  const coach = await import(new URL("js/views/coach.js", location.href).href);
+  const { state } = await import(new URL("js/store.js", location.href).href);
+  const data = await loadAll(true), s = state.settings;
+  const base = ec.easyWatts(data.acts, s);
+  const easy = ec.ergCoachSession(rp.sessionsFor("2026-12-01").find((x) => x.kind === "erg"), data.acts, s);
+  await ad.swapSession("2026-12-26#0", "Thunderstorms");
+  const hills = ec.ergCoachSession(rp.sessionsFor("2026-12-26").find((x) => x.kind === "erg"), data.acts, s);
+  await ad.swapSession("2026-12-26#0", null);
+  await ad.moveSession("2026-12-15#0", "2026-12-17");
+  const moved = coach.resolveSession("2026-12-15#0");
+  await ad.moveSession("2026-12-15#0", null);
+  return { base, easy: { labels: easy.steps.map((x) => x.label), secs: easy.steps.reduce((a, x) => a + x.sec, 0), pm5: easy.pm5 },
+    hills: { work: hills.steps.filter((x) => /^Hill/.test(x.label)).map((x) => x.target), sprint: hills.steps.find((x) => /^Sprint/.test(x.label))?.target, pm5: hills.pm5, title: hills.title },
+    moved: moved && { date: moved.date, title: moved.title } };
+});
+ok(erg.base.n >= 3 && erg.base.w >= 120 && erg.base.w <= 170, `easy watts from your BikeErg rides, from pace when Strava has no power (${erg.base.w} W at ${erg.base.hr} bpm, ${erg.base.n} rides)`);
+ok(erg.easy.secs === 1800 && erg.easy.labels[0] === "Warm-up spin" && erg.easy.labels.includes("Easy ride · 15 min in") && /^Single time: 30:00/.test(erg.easy.pm5[0]),
+  `an easy erg session becomes a timed ride with a cue every 10 min (${erg.easy.labels.join(" · ")})`);
+ok(erg.hills.work.length === 7 && erg.hills.work.every((t) => /Damper 7–8, 70–80 rpm · ~\d+ W · HR 158–165/.test(t)) && /All-out/.test(erg.hills.sprint) && erg.hills.pm5.some((l) => /Intervals: Time — 7 × 1:00 work, 1:36 rest/.test(l)),
+  `a run swapped to the BikeErg keeps its reps: ${erg.hills.work[0]}; PM5: ${erg.hills.pm5[1]}`);
+ok(erg.moved?.date === "2026-12-17" && /fartlek/.test(erg.moved.title), "the coach finds a run that was moved to another day");
+
 // weather: pick a place in Settings, then Today flags runs in freezing rain
 await go("#settings");
 await page.locator('input[aria-label="Town or ZIP code"]').fill("Spokane");
@@ -392,6 +458,7 @@ const findSwap = (t) => page.evaluate(async (t) => {
 }, t);
 const sw = await findSwap(wxTitle);
 ok(sw?.kind === "erg" && /^BikeErg \d+ min · for /.test(sw.title) && sw.reason === "Freezing rain", `“BikeErg instead” makes it a BikeErg session (${sw?.title})`);
+if (sw?.date === nyDate(0)) ok((await page.locator(".card.session.kind-erg a", { hasText: "Coach me" }).count()) === 1, "the BikeErg session on Today has a Coach me button");
 const runAgain = page.getByRole("button", { name: "Run it after all" });
 if (sw?.date === nyDate(0) && await runAgain.count()) await runAgain.first().click();
 else await page.evaluate(async (id) => (await import(new URL("js/plans/adapt.js", location.href).href)).swapSession(id, null), sw?.id);
@@ -416,6 +483,79 @@ const wxBefore = await page.locator(".card.weather").count();
 await page.locator(".card.weather").first().getByRole("button", { name: "Keep it" }).click(); await page.waitForTimeout(700);
 ok((await page.locator(".card.weather").count()) === wxBefore - 1, "“Keep it” dismisses the warning for that run");
 await page.evaluate(async () => { const { kv } = await import(new URL("js/db.js", location.href).href); await kv.del("weatherKeep"); });
+
+// ── 2.4: sleep score and need, strain, journal, usual ranges, fitness age ──
+const s24 = await page.evaluate(async () => {
+  const sl = await import(new URL("js/sleep.js", location.href).href);
+  const i = await import(new URL("js/insights.js", location.href).href);
+  const j = await import(new URL("js/journal.js", location.href).href);
+  const { loadAll } = await import(new URL("js/data.js", location.href).href);
+  const u = await import(new URL("js/util.js", location.href).href);
+  const data = await loadAll(true);
+  const at = (date, h, m) => new Date(`${date}T${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:00`).getTime();
+  // five steady nights, 10:30 PM → 6:30 AM, then a short, late one
+  const days = [];
+  for (let k = 0; k < 6; k++) {
+    const date = u.addDays("2026-11-10", k), prev = u.addDays(date, -1), late = k === 5;
+    days.push({ date, sleepMin: late ? 330 : 450, deepMin: 70, remMin: 100, coreMin: late ? 160 : 280, awakeMin: 20, bedAt: at(prev, late ? 23 : 22, late ? 55 : 30), wakeAt: at(date, late ? 5 : 6, 30) });
+  }
+  const nights = sl.sleepNights(days, () => 0, { sleepNeed: 480 }, "2026-11-11", "2026-11-15");
+  const plan = sl.bedtimePlan(days, nights, 15, { sleepNeed: 480 }, { date: "2026-11-15", runStart: 5 * 60 + 30 });
+  const journal = {};
+  for (let k = 0; k < 12; k++) journal[u.addDays("2026-10-01", k)] = k % 3 === 0 ? ["alcohol"] : [];
+  const eff = j.tagEffects(journal, (date) => ({ recovery: journal[date]?.includes("alcohol") ? 50 : 70, hrv: journal[date]?.includes("alcohol") ? 45 : 50, rhr: 55, sleep: 80 }), { date: "2026-10-20" });
+  return {
+    steady: nights[3].score, steadyParts: nights[3].parts.map((p) => p.key).join(","), short: nights[4], plan,
+    strain: [i.strainOf(0), i.strainOf(80), i.strainOf(150)], targets: ["good", "warn", "bad"].map((l) => i.strainTarget(l)),
+    fa: [i.fitnessAge(50, "male"), i.fitnessAge(47, "male"), i.fitnessAge(60, "male"), i.fitnessAge(40, "female")], norm: Math.round(i.vo2Norm(33, "male") * 10) / 10,
+    range: i.usualRange(Array.from({ length: 20 }, (_, k) => ({ x: u.addDays("2026-10-01", k), y: 50 + (k % 2 ? 2 : -2) })), "2026-10-21"),
+    eff: eff[0], health: data.days.filter((x) => x.bedAt && x.wakeAt).length,
+  };
+});
+ok(s24.steady >= 85 && s24.steadyParts === "hours,eff,cons,rest" && s24.short.score < s24.steady - 15 && s24.short.parts.find((p) => p.key === "cons").score === 0,
+  `sleep score: a steady 7½-hour night scores ${s24.steady}; a short, late one ${s24.short.score} (${s24.short.parts.map((p) => `${p.label} ${p.score}`).join(", ")})`);
+ok(s24.plan.forRun && s24.plan.wake === 300 && s24.plan.need > 480 && s24.plan.bed === Math.floor((300 - s24.plan.need - 15) / 5) * 5,
+  `bedtime: up at 5:00 for a 5:30 run, need ${s24.plan.need} min (debt ${s24.plan.debt}, hard day +${s24.plan.extra}) → in bed ${s24.plan.bed} min from midnight`);
+ok(s24.strain.join() === "0,13.3,17.8" && s24.targets.map((t) => `${t.lo}-${t.hi}`).join() === "14-18,10-14,0-10", `strain 0–21 from load (0, 80, 150 → ${s24.strain.join(", ")}) and a target by recovery`);
+ok(s24.fa.join() === "33,45,20,35" && s24.norm === 50, `fitness age from VO₂ max (men 50 → ${s24.fa[0]}, 47 → ${s24.fa[1]}; women 40 → ${s24.fa[3]}); the HUNT average at 33 is ${s24.norm}`);
+ok(Math.abs(s24.range.lo - 48) < 0.3 && Math.abs(s24.range.hi - 52) < 0.3, `usual range = 60-day mean ± 1 SD (${s24.range.lo.toFixed(1)}–${s24.range.hi.toFixed(1)})`);
+ok(s24.eff?.key === "alcohol" && s24.eff.n === 4 && Math.round(s24.eff.recovery) === -20 && Math.round(s24.eff.hrv) === -10, `journal effect: alcohol → recovery ${s24.eff?.recovery}, HRV ${Math.round(s24.eff?.hrv)}%`);
+ok(s24.health >= 10, `the Health import keeps bed and wake times (${s24.health} nights)`);
+await go("#today");
+const dialsTxt = await page.locator(".card.dials").innerText().catch(() => "");
+ok(/Sleep/.test(dialsTxt) && /Strain/.test(dialsTxt) && /Target \d+–\d+/.test(dialsTxt) && /Tonight: in bed by \d+:\d\d (AM|PM)/.test(dialsTxt),
+  `Today: last night's sleep score, strain against a target, tonight's bedtime (${(dialsTxt.match(/Tonight[^.]*\./) || [""])[0]})`);
+if (SHOTS) await page.locator(".card.dials").screenshot({ path: join(OUT, "15-dials.png") });
+const jc = page.locator(".card.journal");
+await jc.getByRole("button", { name: "Alcohol" }).click(); await page.waitForTimeout(300);
+const jr = await page.evaluate(async () => (await import(new URL("js/journal.js", location.href).href)).getJournal());
+const jDay = Object.keys(jr).find((k) => jr[k].includes("alcohol"));
+ok(!!jDay && (await jc.getByRole("button", { name: "Alcohol" }).getAttribute("aria-pressed")) === "true", `journal: a tap saves the tag for ${jDay}`);
+await jc.getByRole("button", { name: "Alcohol" }).click(); await page.waitForTimeout(300);
+ok(/Logged: nothing to note/.test(await jc.innerText()), "tapping it again leaves the day logged with nothing to note");
+if (SHOTS) await jc.screenshot({ path: join(OUT, "15-journal.png") });
+await page.evaluate(async () => {
+  const u = await import(new URL("js/util.js", location.href).href);
+  const { kv } = await import(new URL("js/db.js", location.href).href);
+  const j = (await kv.get("journal")) || {};
+  for (let k = 3; k <= 26; k++) j[u.addDays(u.today(), -k)] = k % 4 === 0 ? ["alcohol", "lateMeal"] : k % 5 === 0 ? ["caffeine"] : [];
+  await kv.set("journal", j); u.emit("data");
+});
+await go("#settings");
+const you = page.locator("#you");
+await you.locator("input").first().fill("1990"); await you.locator("input").first().dispatchEvent("change");
+await you.locator("select").first().selectOption("male"); await page.waitForTimeout(300);
+if (SHOTS) await you.screenshot({ path: join(OUT, "15-settings-you.png") });
+await go("#stats"); await page.waitForTimeout(700);
+const st24 = await text();
+ok(/Sleep score/.test(st24) && /Sleep against need/.test(st24) && /Sleep stages/.test(st24) && /Bed and wake times/.test(st24), "Stats → Sleep: score, sleep against need, stages, bed and wake times");
+ok(/Recovery calendar/.test(st24) && /Recovery and strain/.test(st24) && /usual range/i.test(st24), "a recovery calendar, recovery against strain, and usual-range bands");
+ok(/What affects your recovery/.test(st24) && /Alcohol/.test(st24) && /Recovery [−+]?\d+/.test(st24), "journal tags show what they do to the next morning");
+ok(/Fitness age/.test(st24) && new RegExp(`you're ${new Date().getFullYear() - 1990}`).test(st24), "fitness age from VO₂ max once birth year and sex are set");
+ok(await noOverflow(), "Stats with the new cards fits the phone width");
+if (SHOTS) for (const t of ["Recovery calendar", "Recovery and strain", "Sleep score", "Sleep stages", "Bed and wake times", "What affects your recovery", "Fitness age"]) {
+  await page.locator(".chart-card", { hasText: t }).first().screenshot({ path: join(OUT, `16-${t.toLowerCase().replace(/\s+/g, "-")}.png`) });
+}
 await go("#body");
 const mIn = page.locator(".card.form input[type=number]");
 await mIn.nth(0).fill("49.5"); await mIn.nth(1).fill("42"); await mIn.nth(2).fill("15.25"); await mIn.nth(3).fill("34");
@@ -426,13 +566,144 @@ const photoPath = join(OUT, "photo.png");
 await writeFile(photoPath, png);
 for (let k = 0; k < 2; k++) {
   const [fc] = await Promise.all([page.waitForEvent("filechooser"), page.getByRole("button", { name: "Add photo" }).click()]);
-  await fc.setFiles(photoPath); await page.waitForTimeout(1000);
+  await fc.setFiles(photoPath);
+  await page.waitForFunction((n) => document.querySelectorAll(".photo-thumb").length >= n, k + 1, { timeout: 6000 }).catch(() => {});
+  await page.waitForTimeout(300);
 }
 ok((await page.locator(".photo-thumb").count()) === 2 && (await page.locator(".compare-pair img").count()) === 2, "progress photos save and compare side by side");
 ok(await noOverflow(), "Body fits the phone width");
 await shot("09-body");
 await go("#stats");
 ok(/Measurements/.test(await text()) && /Measurements and progress photos/.test(await text()), "Stats shows the measurements and links to photos");
+
+// ── 2.5: the Lab — fitness model, crossover, heart rate by set, PR window, experiments ──
+console.log("\n2.5 Lab");
+{
+  const { pathToFileURL } = await import("node:url");
+  const mod = (f) => import(pathToFileURL(join(HERE, "..", f)).href);
+  const M = await mod("js/model.js"), LB = await mod("js/lab.js"), U = await mod("js/util.js");
+  // The fit recovers time constants it was built from (a year of build/down weeks and a break, three runs a week).
+  let sd = 3;
+  const rnd = () => { sd = (sd * 16807) % 2147483647; return (sd - 1) / 2147483646; };
+  const synth = (t1, t2, noise) => {
+    const loads = new Map(), marks = [], a = 1 - Math.exp(-1 / t1), b = 1 - Math.exp(-1 / t2);
+    let F = 0, G = 0;
+    for (let i = 0; i < 300; i++) {
+      const d = U.addDays("2026-01-05", i), wk = Math.floor(i / 7), dow = i % 7, build = 40 + wk * 1.2 - (wk % 4 === 3 ? 20 : 0);
+      let L = [0, build, 20, build * 1.4, 0, 30, build * 2][dow] * (0.8 + 0.4 * rnd());
+      if (i > 150 && i < 165) L = 5;
+      if ([1, 2, 5].includes(dow) && i > 20) marks.push({ date: d, y: (1 + 0.004 * F - 0.005 * G) * (1 + noise * (rnd() - 0.5) * 2) });
+      loads.set(d, L); F += (L - F) * a; G += (L - G) * b;
+    }
+    return { loads, marks };
+  };
+  const f1 = synth(35, 5, 0.004), m1 = M.fitModel(f1.loads, f1.marks);
+  const f2 = synth(21, 3, 0.008), m2 = M.fitModel(f2.loads, f2.marks);
+  ok(m1.fitted && m1.t1 === 35 && m1.t2 === 5 && m2.t1 === 21 && m2.t2 === 3 && m1.r2 > m1.r2Std,
+    `the model fits your own time constants (built 35/5 → fitted ${m1.t1}/${m1.t2}, R² ${m1.r2.toFixed(2)} vs textbook ${m1.r2Std.toFixed(2)}; 21/3 → ${m2.t1}/${m2.t2})`);
+  const short = M.fitModel(f1.loads, f1.marks.slice(0, 10));
+  ok(short.ok && !short.fitted && short.t1 === 42 && short.t2 === 7, "with too little history it keeps the textbook 42/7");
+  const last = f1.marks.at(-1).date, race = U.addDays(last, 120);
+  const sessionsFor = (d) => { const w = new Date(`${d}T12:00`).getDay(); return w === 0 ? [{ kind: "run", type: "long", run: 70 }] : w === 3 ? [{ kind: "run", type: "threshold", run: 45 }] : w === 2 || w === 5 ? [{ kind: "run", type: "easy", run: 35 }] : []; };
+  const rates = { easy: 1.4, quality: 2.1, lift: 0.45, erg: 1.2, background: 6 };
+  const plannedLoad = (ss) => rates.background + ss.reduce((x, s) => x + (s.run || 0) * (["easy", "long"].includes(s.type) ? rates.easy : rates.quality), 0);
+  const w = M.whatIfs(m1, f1.loads, { today: last, race, nowSec: 4069, plan: { sessionsFor, weekFor: () => null, plannedLoad, rates } });
+  const by = Object.fromEntries(w.rows.map((r) => [r.id, r]));
+  ok(by.plan.delta === 0 && by.tempo.delta < 0 && by.more.delta < 0 && by.less.delta > 0 && by.off.delta > 0 && w.rows.every((r) => Math.abs(r.time / 4069 - 1) <= 0.1 + 1e-9),
+    `what-ifs move race day the right way (tempo ${Math.round(by.tempo.delta)} s, +10% ${Math.round(by.more.delta)} s, −10% +${Math.round(by.less.delta)} s, two weeks off +${Math.round(by.off.delta)} s)`);
+  const tp = M.bestTaper(m1, f1.loads, { today: last, race, planLoad: (d) => plannedLoad(sessionsFor(d)) });
+  ok(tp && tp.days >= 7 && tp.days <= 21 && tp.options.find((o) => o.days === 0).p < tp.options.find((o) => o.days === tp.days).p, `the best taper for a 35/5 athlete is ${tp?.days} days`);
+  // Comparisons, set-by-set heart rate, PR targets, the window, experiments
+  const c1 = LB.compare([1.05, 1.06, 1.04, 1.07, 1.05], [1, 0.99, 1.01, 1, 0.98]), c2 = LB.compare([1.02, 0.99, 1.04], [1, 0.98, 1.01]), c3 = LB.compare([1, 2], [1, 2, 3]);
+  ok(c1.verdict === "clear" && c2.verdict === "leaning" && !c3.ready, "a difference reads clear only when it's twice its noise with 5+ each");
+  const act = { startEpoch: 1_800_000_000 }, t = [], hr = [];
+  for (let x = 0; x <= 2400; x += 5) { const ph = ((x - 90) % 150 + 150) % 150; t.push(x); hr.push(x < 90 ? 98 : Math.round(ph < 45 ? 100 + (ph / 45) * 38 : ph < 75 ? 138 - ((ph - 45) / 30) * 30 : 108 - ((ph - 75) / 75) * 8)); }
+  const hset = Array.from({ length: 8 }, (_, k) => ({ exercise: k % 2 ? "Pendlay Barbell Row" : "Dumbbell Bench Press", reps: 9, weight: 60, loggedAt: (act.startEpoch + 135 + 150 * k) * 1000 }));
+  const sh = LB.setHeartRates(hset, act, { t, hr });
+  ok(sh && sh.rows.length === 8 && sh.rows.every((r) => r.peak === 138) && sh.rows.slice(1).every((r) => r.low <= 101 && r.gap === 150) && sh.rows[2].cycle === 300,
+    `heart rate by set: each set's peak (${sh?.rows[1].peak}), the low before it (${sh?.rows[1].low}), ${sh?.gap} s set to set`);
+  const lh = [];
+  const add = (date, wt, reps) => reps.forEach((r, i) => lh.push({ date, exercise: "Dumbbell Bench Press", workoutName: "Upper A", reps: r, weight: wt, rpe: 8, setNum: i + 1 }));
+  add("2026-10-20", 55, [10, 10, 9]); add("2026-11-02", 55, [10, 10]); add("2026-11-09", 60, [8, 8, 7]); add("2026-11-16", 60, [9, 9, 8]); add("2026-11-23", 60, [10, 9, 9]);
+  const pt = LB.liftPrTargets(lh, [{ exercise: "Dumbbell Bench Press", targetSets: "3", targetReps: "8-10", targetWeight: "60" }], { date: "2026-11-30" });
+  ok(pt.length === 1 && pt[0].weight === 60 && pt[0].reps === 11 && pt[0].best === 10 && pt[0].kind === "both", `a PR target on a climbing lift: 60 × ${pt[0]?.reps} (best ${pt[0]?.best})`);
+  const rt = LB.runPrTarget([{ sport: "Run", date: "2026-11-26", bestEfforts: [{ name: "10k", time: 3000 }] }, { sport: "Run", date: "2026-06-01", bestEfforts: [{ name: "1 mile", time: 470 }, { name: "5k", time: 1530 }] }],
+    3000 * 1.2 ** 1.06 + 60, { raceKm: 12, hillPenaltySec: 60 }, "2026-11-29");
+  ok(rt?.label === "Mile" && Math.round(rt.pred) === 433, `a time trial to beat: the ${rt?.label} in ${Math.round(rt?.pred)} s against a best of ${rt?.best}`);
+  ok(LB.prWindow({ recovery: 72, sleep: null, form: 4 }).open && !LB.prWindow({ recovery: 72, sleep: 60, form: 4 }).open && !LB.prWindow({ recovery: 60, sleep: 90, form: 4 }).open && !LB.prWindow({ recovery: 80, sleep: 90, form: -14 }).open,
+    "the PR window opens on recovery 67+, form −10…+25, and no short sleep");
+  const kinds = (d) => ({ lift: [0, 2].includes((new Date(`${d}T12:00`).getDay() + 6) % 7) });
+  const ex = { id: "x", kind: "caffeine", start: "2026-11-30", end: "2027-01-10", log: {} };
+  const arms = [];
+  for (let d = "2026-11-30"; d <= "2026-12-20"; d = U.addDays(d, 1)) { const a = LB.assignment(ex, d, kinds); if (a) { arms.push(a); ex.log[d] = { did: a === "a" }; } }
+  const liftsOn = new Map(Object.keys(ex.log).map((d, k) => [d, [{ ratio: ex.log[d].did ? 1.03 + k * 0.001 : 0.99 + k * 0.001 }]]));
+  const res = LB.experimentResults(ex, { runsOn: new Map(), liftsOn, ergsOn: new Map(), actsOn: new Map(), nextRecovery: () => null, nextSleep: (d) => (ex.log[d]?.did ? 70 : 78) }, "2026-12-21");
+  const liftM = res.metrics.find((x) => x.key === "lift"), sleepM = res.metrics.find((x) => x.key === "sleep");
+  ok(arms.join("") === "ababab" && res.n.a === 3 && res.n.b === 3 && liftM.better === "a" && sleepM.better === "b" && liftM.cmp.verdict !== "none",
+    `experiments alternate the days (${arms.join("")}) and read both sides: top sets favor caffeine, sleep favors none (${sleepM.cmp.verdict})`);
+}
+{
+  // A watch-recorded lift with its sets logged here: heart rate by set on the day's log.
+  const wt = ACTS.find((a) => a.sport_type === "WeightTraining" && a.start_date_local.startsWith("2026-11-25"));
+  const start = Date.parse(wt.start_date);
+  await page.evaluate(async ({ start }) => {
+    const { sets } = await import(new URL("js/db.js", location.href).href);
+    const u = await import(new URL("js/util.js", location.href).href);
+    await sets.bulkPut(Array.from({ length: 10 }, (_, k) => ({ date: "2026-11-25", workoutName: "Upper A", exercise: k % 2 ? "Pendlay Barbell Row" : "Dumbbell Bench Press",
+      setNum: Math.floor(k / 2) + 1, reps: 9, weight: k % 2 ? 115 : 60, rpe: 8, notes: "", synced: 0, loggedAt: start + (135 + 150 * k) * 1000, testHr: 1 })));
+    u.emit("data");
+  }, { start });
+  await go("#log/day/2026-11-25"); await page.waitForTimeout(1500);
+  const hrCard = page.locator(".chart-card", { hasText: "Heart rate by set" });
+  ok((await hrCard.count()) === 1 && /averaged 138 bpm at the top/.test(await hrCard.innerText()) && (await hrCard.locator("circle.mark").count()) === 10,
+    `the day's log charts heart rate through the lift with each set marked (${(await hrCard.innerText().catch(() => "")).split("\n")[1] || "none"})`);
+  if (SHOTS) await hrCard.screenshot({ path: join(OUT, "17-hr-by-set.png") });
+  await go("#lab"); await page.waitForTimeout(1200);
+  const lab = await text();
+  ok(/PR window/.test(lab) && /The week ahead/.test(lab) && /Experiments/.test(lab) && /Your fitness model/.test(lab) && /What if/.test(lab) && /Lifting ↔ running/.test(lab),
+    "the Lab: PR window and the week ahead, experiments, your fitness model, what-ifs, lifting ↔ running");
+  ok(/Runs the day after lifting/.test(lab) && /Lifts after a hard run/.test(lab) && /Two sessions in a day/.test(lab), "crossover findings: runs after lifts, lifts after hard runs, which goes first");
+  ok(/Heart rate by set/.test(lab) && /Dumbbell Bench Press\s*\n?\s*138/.test(lab) && /Set to set/.test(lab), "the hardest exercises by peak heart rate, and set-to-set times");
+  ok(/Fitness\s*\n\s*\d+\s*\n\s*days/.test(lab) && /Fatigue\s*\n\s*\d+\s*\n\s*days/.test(lab) && /The plan as written/.test(lab) && /Two weeks off now/.test(lab), "the fitness model's time constants and the what-if list");
+  ok(await noOverflow(), "the Lab fits the phone width");
+  await page.getByRole("radio", { name: /10% more running/ }).click(); await page.waitForTimeout(400);
+  ok((await page.getByRole("radio", { name: /10% more running/ }).getAttribute("aria-checked")) === "true" && (await page.locator(".card.whatif .legend").innerText()).includes("10% more running"),
+    "picking a what-if draws it against the plan");
+  await shot("18-lab");
+  // Start two experiments from the sheet: a listed one and your own.
+  await page.getByRole("button", { name: "Start an experiment" }).click(); await page.waitForTimeout(300);
+  await page.locator(".exp-pick", { hasText: "Caffeine before lifting" }).getByRole("button", { name: "Start" }).click(); await page.waitForTimeout(600);
+  await page.getByRole("button", { name: "Start an experiment" }).click(); await page.waitForTimeout(300);
+  await page.locator(".sheet input.text-input").fill("Stretch 10 min after runs");
+  await page.getByRole("button", { name: "Start it" }).click(); await page.waitForTimeout(700);
+  const lab2 = await text();
+  ok(/Caffeine before lifting/.test(lab2) && /Stretch 10 min after runs/.test(lab2) && (lab2.match(/Week 1 of 6/g) || []).length === 2, "experiments start from the Lab (a listed one and your own)");
+  if (SHOTS) await page.locator("#experiments").screenshot({ path: join(OUT, "18-experiments.png") });
+  await go("#today"); await page.waitForTimeout(500);
+  const xc = page.locator(".card.experiment", { hasText: "Stretch 10 min after runs" });
+  ok((await xc.count()) === 1 && /Today:/.test(await xc.innerText()), "Today asks about an experiment that applies today");
+  await xc.getByRole("button", { name: "Yes" }).click(); await page.waitForTimeout(300);
+  const xs = await page.evaluate(async () => (await import(new URL("js/lab.js", location.href).href)).getExperiments());
+  const own = xs.find((e) => e.kind === "custom");
+  ok(/Logged: did it/.test(await xc.innerText()) && own?.log?.[nyDate(0)]?.did === true, "a tap logs today's answer");
+  const prTxt = await page.evaluate(async () => {
+    const { prCard } = await import(new URL("js/views/lab.js", location.href).href);
+    const c = prCard({ open: true, conds: [{ key: "recovery", label: "Recovery", ok: true, value: 78 }, { key: "sleep", label: "Sleep", ok: true, value: 84 }, { key: "form", label: "Form", ok: true, value: 6 }],
+      lifts: [{ exercise: "Dumbbell Bench Press", weight: 60, reps: 11, best: 10, kind: "both", e1rm: 82, bestE1rm: 80 }], run: null });
+    document.querySelector("#app").prepend(c);
+    return c.innerText;
+  });
+  ok(/PR window/.test(prTxt) && /Open/.test(prTxt) && /Recovery 78/.test(prTxt) && /Dumbbell Bench Press 60 × 11/.test(prTxt) && /best at 60 is 10/.test(prTxt), "the Today PR card names the lift and the rep to beat");
+  if (SHOTS) await page.locator(".card.pr").first().screenshot({ path: join(OUT, "19-pr-card.png") });
+  await go("#log"); await page.waitForTimeout(600);
+  ok((await page.locator(".feed-item .fi-route svg.route").count()) >= 3 && /Distance/.test(await text()) && /Pace/.test(await text()), "the log shows Strava-style stats and each outdoor route's shape");
+  await page.evaluate(async () => {
+    const { sets } = await import(new URL("js/db.js", location.href).href);
+    const u = await import(new URL("js/util.js", location.href).href);
+    for (const s of (await sets.all()).filter((x) => x.testHr)) await sets.del(s.id);
+    u.emit("data");
+  });
+}
 
 // ── 3. every tab renders ───────────────────────────────────────────
 console.log("\n3. Tabs");
@@ -544,6 +815,40 @@ if ([0, 1].includes(new Date(`${nyDate(0)}T12:00:00`).getDay())) {
   await go("#today");
   ok((await page.locator("a.review-link").count()) === 1, "on Sundays and Mondays, Today links to the weekly review");
 }
+// accept a change for the week ahead (as the review would), see it in the review, then undo it there
+const nextMon = await page.evaluate(async () => {
+  const u = await import(new URL("js/util.js", location.href).href);
+  const ad = await import(new URL("js/plans/adapt.js", location.href).href);
+  const { defaultWeek } = await import(new URL("js/views/review.js", location.href).href);
+  const mon = u.addDays(defaultWeek(u.today()), 7);
+  await ad.adjustWeek(mon, { type: "ease", reason: "Test: recovery was low." }); u.emit("data");
+  return mon;
+});
+await go("#log"); await go("#review"); await page.waitForTimeout(300);
+const chg = page.locator(".card.suggest.done");
+ok((await chg.count()) === 1 && /Eased week/.test(await chg.innerText()) && /Test: recovery was low/.test(await chg.innerText()), `the review shows the change for the week of ${nextMon}`);
+await shot("13-review-change");
+await chg.getByRole("button", { name: "Undo" }).click(); await page.waitForTimeout(700);
+ok(!(await page.evaluate(async (m) => (await import(new URL("js/plans/run-plan.js", location.href).href)).weekFor(m).adjusted, nextMon)), "Undo puts the week back as written");
+
+// ── BikeErg coach ──
+const ergId = await page.evaluate(async () => {
+  const u = await import(new URL("js/util.js", location.href).href);
+  const rp = await import(new URL("js/plans/run-plan.js", location.href).href);
+  for (let i = 0; i < 10; i++) { const s = rp.sessionsFor(u.addDays(u.today(), i)).find((x) => x.kind === "erg"); if (s) return s.id; }
+  return null;
+});
+await go(`#run/coach/${encodeURIComponent(ergId)}`); await page.waitForTimeout(600);
+const ergBrief = await text();
+ok(/On the PM5 or in ErgData/i.test(ergBrief) && /Single time/.test(ergBrief) && /Watts start from your easy rides: \d+ W/.test(ergBrief) && /Start the piece in ErgData/.test(ergBrief),
+  "the erg coach brief: PM5 / ErgData setup and watts from your own rides");
+await shot("14-erg-brief");
+await page.getByRole("button", { name: /Start/ }).click(); await page.waitForTimeout(600);
+ok(/Warm-up spin/.test(await page.locator(".coach-label").innerText()) && /W · spin easy/.test(await page.locator(".coach-target").innerText()), "the coach rides it: warm-up spin with a watt target");
+await page.getByRole("button", { name: "End session" }).click();
+await page.getByRole("button", { name: "End", exact: true }).click(); await page.waitForTimeout(500);
+ok(/Coached ride complete/i.test(await text()), "end → ride complete");
+await page.getByRole("button", { name: "Close" }).click(); await page.waitForTimeout(300);
 
 // ── 6. run coach ───────────────────────────────────────────────────
 console.log("\n6. Run coach");
@@ -579,7 +884,12 @@ const countAll = (pg) => pg.evaluate(async () => {
   const n = (st) => new Promise((r) => { const q = db.transaction(st).objectStore(st).count(); q.onsuccess = () => r(q.result); });
   const plans = await new Promise((r) => { const q = db.transaction("kv").objectStore("kv").get("planEdits"); q.onsuccess = () => r(q.result); });
   const ms = await new Promise((r) => { const q = db.transaction("kv").objectStore("kv").get("measurements"); q.onsuccess = () => r(q.result); });
-  const out = { sets: await n("sets"), activities: await n("activities"), health: await n("health"), measurements: (ms || []).length, plans: Object.keys(plans || {}).filter((k) => plans[k]).sort() };
+  const jn = await new Promise((r) => { const q = db.transaction("kv").objectStore("kv").get("journal"); q.onsuccess = () => r(q.result); });
+  const ex = await new Promise((r) => { const q = db.transaction("kv").objectStore("kv").get("experiments"); q.onsuccess = () => r(q.result); });
+  const hs = await new Promise((r) => { const q = db.transaction("health").objectStore("health").getAll(); q.onsuccess = () => r(q.result); });
+  const out = { sets: await n("sets"), activities: await n("activities"), health: await n("health"), measurements: (ms || []).length, plans: Object.keys(plans || {}).filter((k) => plans[k]).sort(),
+    journal: Object.keys(jn || {}).length, beds: hs.filter((h) => h.bedAt && h.wakeAt).length,
+    experiments: (ex || []).map((e) => `${e.kind}:${e.start}:${Object.keys(e.log || {}).length}`).sort().join(",") };
   db.close(); return out;
 });
 await go("#settings");
@@ -593,7 +903,7 @@ const py = spawnSync("python3", ["-c", "import sys,zipfile,csv,io,json; z=zipfil
 if (py.status === 0) {
   const listing = JSON.parse(py.stdout);
   const names = Object.keys(listing).map((n) => n.replace(/_\d{4}-\d{2}-\d{2}\.csv$/, ""));
-  ok(["workout_lifts", "workout_activities", "workout_health", "workout_bodyweight", "workout_measurements", "workout_plans"].every((n) => names.includes(n)), `zip opens with Python and holds 6 CSVs (${names.join(", ")})`);
+  ok(["workout_lifts", "workout_activities", "workout_health", "workout_bodyweight", "workout_measurements", "workout_plans", "workout_journal", "workout_experiments"].every((n) => names.includes(n)), `zip opens with Python and holds 8 CSVs (${names.join(", ")})`);
   const rowsOf = (prefix) => listing[Object.keys(listing).find((n) => n.startsWith(prefix))] - 1;
   ok(rowsOf("workout_lifts") === before7.sets && rowsOf("workout_activities") === before7.activities && rowsOf("workout_health") === before7.health,
     `CSV rows match the phone: ${rowsOf("workout_lifts")} sets, ${rowsOf("workout_activities")} activities, ${rowsOf("workout_health")} Health days`);
@@ -616,9 +926,11 @@ const after7 = await countAll(pR);
 ok(after7.sets === before7.sets && after7.activities === before7.activities && after7.health === before7.health && after7.measurements === before7.measurements && before7.measurements > 0,
   `restore on an empty phone brings everything back (${after7.sets} sets, ${after7.activities} activities, ${after7.health} Health days, ${after7.measurements} measurement days)`);
 ok(before7.plans.every((n) => after7.plans.includes(n)), `plans restored (${after7.plans.join(", ")})`);
+ok(after7.journal === before7.journal && before7.journal > 10 && after7.beds === before7.beds && before7.beds > 10, `the journal and bed and wake times come back too (${after7.journal} journal days, ${after7.beds} nights)`);
+ok(after7.experiments === before7.experiments && /custom:\d{4}-\d{2}-\d{2}:1/.test(after7.experiments), `experiments and their answers come back (${after7.experiments})`);
 await pick([zipPath]);
 const again7 = await countAll(pR);
-ok(again7.sets === after7.sets && again7.activities === after7.activities && again7.health === after7.health, "restoring the same backup twice adds nothing");
+ok(again7.sets === after7.sets && again7.activities === after7.activities && again7.health === after7.health && again7.experiments === after7.experiments, "restoring the same backup twice adds nothing");
 // the workbook's Workout Log sheet saved as CSV (its own column names and US dates)
 const wbCsv = join(OUT, "Workout Log.csv");
 await writeFile(wbCsv, "Date,Workout Name,Exercise,Set #,Reps,Weight (lbs),RPE,Notes,Volume,e1RM\r\n8/3/2026,Upper A,Dumbbell Bench Press,1,10,50,7,,500,66.7\r\n8/3/2026,Upper A,Dumbbell Bench Press,2,9,50,8,\"felt good, slow lower\",450,65\r\n,,,,,,,,,\r\n");
@@ -696,7 +1008,10 @@ for (const t of THEMES) {
   const bg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
   ok((await page.evaluate(() => document.documentElement.dataset.theme)) === t && bg !== "rgba(0, 0, 0, 0)", `${t}: applied (body ${bg})`);
   ok(await noOverflow(), `${t}: Today fits 390 px`);
-  if (SHOTS && ["paper", "carbon", "midnight", "obsidian", "nightshift"].includes(t)) { await shot(`06-today-${t}`); await go("#stats"); await page.waitForTimeout(500); await shot(`06-stats-${t}`); }
+  if (SHOTS && ["paper", "carbon", "midnight", "obsidian", "nightshift"].includes(t)) {
+    await shot(`06-today-${t}`); await go("#stats"); await page.waitForTimeout(500); await shot(`06-stats-${t}`);
+    if (["carbon", "obsidian"].includes(t)) for (const h of ["#lab", "#log"]) { await go(h); await page.waitForTimeout(900); await shot(`06-${h.slice(1)}-${t}`); }
+  }
 }
 // Auto: a light theme by day, a dark one by night, following the system appearance
 await page.evaluate(async () => {
@@ -714,7 +1029,7 @@ ok(autoDark === "obsidian" && autoLight === "paper", `Auto follows the iPhone's 
 await go("#settings");
 ok(/Follow the iPhone/i.test(await text()) && (await page.locator(".swatch").count()) === 14, "Settings offers 13 themes plus Auto");
 await page.setViewportSize({ width: 375, height: 812 });
-for (const h of ["#today", "#lift", "#run", "#stats", "#log", "#settings", "#lift/plans"]) { await go(h); ok(await noOverflow(), `${h} fits 375 px`); }
+for (const h of ["#today", "#lift", "#run", "#stats", "#lab", "#log", "#settings", "#lift/plans"]) { await go(h); ok(await noOverflow(), `${h} fits 375 px`); }
 
 // ── 9. offline: the service worker serves the whole app ────────────
 console.log("\n9. Offline");

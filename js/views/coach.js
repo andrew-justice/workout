@@ -1,10 +1,12 @@
-// coach.js — live interval coach for the plan's runs.
+// coach.js — live interval coach for the plan's runs, and (2.3) its erg sessions on the BikeErg.
 // Wall-clock based (survives the screen locking or the app reloading), with spoken
-// cues, 3-2-1 beeps and a screen wake lock. The watch records the run; this coaches it.
-import { el, clear, toast, haptic, fmtDur, today, confirmSheet } from "../util.js";
+// cues, 3-2-1 beeps and a screen wake lock. The watch or ErgData records; this coaches it.
+import { el, clear, toast, haptic, fmtDur, today, confirmSheet, addDays, weekStart } from "../util.js";
 import { kv } from "../db.js";
 import { state, saveSettings } from "../store.js";
 import { sessionsFor } from "../plans/run-plan.js";
+import { categorize } from "../analytics.js";
+import { ergCoachSession, BIKE_HR } from "../ergcoach.js";
 import { unlock, beep, say } from "../audio.js";
 import { setCheck, loadAll } from "../data.js";
 import { syncStrava } from "../actions.js";
@@ -36,10 +38,11 @@ export function outline(steps) {
       i = j;
       continue;
     }
-    if (s.kind === "easy" && /^Long run/.test(s.label)) {
+    const steady = s.kind === "easy" && s.label.match(/^(Long run|Long ride|Easy ride)/)?.[1];
+    if (steady) {
       let total = 0;
-      while (i < steps.length && /^Long run/.test(steps[i].label)) { total += steps[i].sec || 0; i++; }
-      out.push({ text: `${fmt(total)} Long run · a cue every 10 min`, kind: "easy" });
+      while (i < steps.length && steps[i].label.startsWith(steady)) { total += steps[i].sec || 0; i++; }
+      out.push({ text: `${fmt(total)} ${steady} · a cue every 10 min`, kind: "easy" });
       continue;
     }
     out.push({ text: `${dur(s)} ${s.label}`.trim(), kind: s.kind });
@@ -61,8 +64,18 @@ export function resolveSession(id) {
     return { id, kind: "run", type: "easy", title: `Easy run ${m} min`, detail: `Recovery swap: HR ≤${cap} the whole way.`, run: m,
       steps: [{ label: "Easy run", kind: "easy", sec: m * 60, target: `HR ≤${cap}`, cue: `Easy run. Heart rate under ${cap}.` }] };
   }
-  const [date, i] = id.split("#");
-  return sessionsFor(date)[+i] || null;
+  const [date] = id.split("#");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date || "")) return null;
+  // By id across its week, so a run moved to another day still resolves.
+  for (let k = 0; k < 7; k++) { const hit = sessionsFor(addDays(weekStart(date), k)).find((x) => x.id === id); if (hit) return hit; }
+  return null;
+}
+
+/** The session with its steps: erg sessions get ride steps, targets and the PM5 setup from your own rides. */
+async function coachable(id) {
+  const s = id ? resolveSession(id) : null;
+  if (!s || s.kind !== "erg") return s;
+  return ergCoachSession(s, (await loadAll()).acts, state.settings);
 }
 
 // ── live state ─────────────────────────────────────────────────────
@@ -170,12 +183,13 @@ function paint() {
 export async function render(root, { id }) {
   leave();
   cs = (await kv.get("coachState")) || null;
-  const session = id ? resolveSession(id) : null;
-  root.appendChild(backLink("Run", "#run"));
+  const session = await coachable(id);
+  const erg = session?.kind === "erg";
+  root.appendChild(erg ? backLink("Today", "#today") : backLink("Run", "#run"));
 
   if (cs && !cs.finished && cs.sessionId !== id) {
     root.appendChild(el("section", { class: "card" },
-      el("div", { class: "card-title" }, "A coached run is in progress"),
+      el("div", { class: "card-title" }, "A coached session is in progress"),
       el("p", { class: "muted" }, `${cs.title} — started ${fmtDur((now() - cs.startedAt) / 1000)} ago.`),
       el("div", { class: "row gap" },
         el("a", { class: "btn accent", href: `#run/coach/${encodeURIComponent(cs.sessionId)}` }, "Resume it"),
@@ -188,17 +202,18 @@ export async function render(root, { id }) {
   if (cs && cs.sessionId === id && cs.finished) {
     const dur = ((cs.endedAt || now()) - cs.startedAt) / 1000;
     root.appendChild(el("section", { class: "card coach-done" },
-      el("div", { class: "eyebrow" }, "Coached run complete"),
+      el("div", { class: "eyebrow" }, erg ? "Coached ride complete" : "Coached run complete"),
       el("h1", { class: "page-title tight" }, session.title),
       el("p", {}, `${fmtDur(dur)} · ${cs.idx + 1} of ${cs.steps.length} steps`),
-      el("p", { class: "muted small" }, "When the watch has uploaded to Strava, sync to grade the run against what was prescribed."),
+      el("p", { class: "muted small" }, erg ? "Once ErgData's ride reaches Strava (through the Concept2 Logbook), sync to see its power and heart rate."
+        : "When the watch has uploaded to Strava, sync to grade the run against what was prescribed."),
       el("div", { class: "stack" },
         el("button", { class: "btn accent full", onclick: async () => {
           await syncStrava();
           const data = await loadAll(true);
-          const run = data.acts.find((a) => a.date === today() && ["Run", "TrailRun", "VirtualRun"].includes(a.sport));
-          if (run) location.hash = `#run/a/${run.id}`; else toast("No run from today on Strava yet — try again in a minute");
-        } }, "Sync Strava & grade it"),
+          const hit = data.acts.find((a) => a.date === today() && (erg ? categorize(a) === "erg" : ["Run", "TrailRun", "VirtualRun"].includes(a.sport)));
+          if (hit) location.hash = `#run/a/${hit.id}`; else toast(`No ${erg ? "ride" : "run"} from today on Strava yet — try again in a minute`);
+        } }, erg ? "Sync Strava & see the ride" : "Sync Strava & grade it"),
         el("button", { class: "btn ghost full", onclick: async () => { await kv.del("coachState"); location.hash = "#run"; } }, "Close"))));
     return;
   }
@@ -209,9 +224,18 @@ export async function render(root, { id }) {
     root.appendChild(el("div", { class: "page-head" }, el("div", { class: "eyebrow" }, "Coach"), el("h1", { class: "page-title tight" }, session.title)));
     root.appendChild(el("p", { class: "muted" }, session.detail || ""));
     root.appendChild(el("section", { class: "card" }, el("h3", { class: "card-title" }, `Steps · about ${Math.round(stepsSec / 60)} min`), outlineNode(session.steps)));
+    if (erg) {
+      const w = session.watts;
+      root.appendChild(el("section", { class: "card pm5" }, el("h3", { class: "card-title" }, "On the PM5 or in ErgData"),
+        el("ol", { class: "steps" }, session.pm5.map((t) => el("li", {}, t))),
+        el("p", { class: "muted small" }, w.n >= 2
+          ? `Watts start from your easy rides: ${w.w} W at ${w.hr} bpm (median of ${w.n}). Harder steps scale up from there. Heart rate has the final say, about ${BIKE_HR} beats under the running bands.`
+          : `Watts start from the plan's 100–115 W until two easy rides with power are on file. Heart rate has the final say, about ${BIKE_HR} beats under the running bands.`)));
+    }
     root.appendChild(el("div", { class: "toggle-row" },
       toggle("Voice", "voice"), toggle("Beeps", "beeps")));
-    root.appendChild(el("p", { class: "muted small" }, "Start your watch workout at the same moment. Keep this screen open — it stays awake and talks you through each step; pair AirPods to hear it over music."));
+    root.appendChild(el("p", { class: "muted small" }, erg ? "Start the piece in ErgData at the same moment; it records the ride as always. Keep this screen open: it stays awake and talks you through each step."
+      : "Start your watch workout at the same moment. Keep this screen open — it stays awake and talks you through each step; pair AirPods to hear it over music."));
     root.appendChild(el("button", { class: "btn accent full big", onclick: () => start(session, id, root) }, icon("play"), "Start"));
     return;
   }

@@ -137,6 +137,19 @@ export function brief(hours, win) {
   return `${lo === hi ? lo : `${lo}–${hi}`}°F, ${snowy ? "flurries" : wet >= 0.1 ? "rain" : wet >= 0.02 ? "light rain" : "dry"}`;
 }
 
+/**
+ * Weather fit for a fast run (2.5, the PR window): 30–68°F with a wind chill no lower than 25, dry (under
+ * 0.02 in an hour, or under a 40% chance), and nothing a run-stopper. {ok, text} or null past the forecast.
+ */
+export function fairWeather(hours, win) {
+  const inWin = hours.filter((h) => h.t >= win.from && h.t <= win.to);
+  if (!inWin.length) return null;
+  const lo = Math.min(...inWin.map((h) => h.temp)), hi = Math.max(...inWin.map((h) => h.temp)), feels = Math.min(...inWin.map((h) => h.feels ?? h.temp));
+  const wet = inWin.some((h) => h.precip >= 0.02 && (h.pop == null || h.pop >= 40));
+  const ok = !assess(hours, win) && lo >= 30 && hi <= 68 && feels >= 25 && !wet;
+  return { ok, text: brief(hours, win), lo: Math.round(lo), hi: Math.round(hi) };
+}
+
 const clock = (min) => { const h = Math.floor(min / 60) % 24, m = Math.round(min % 60); return `${h % 12 || 12}${m ? `:${pad(m)}` : ""}`; };
 const half = (min) => (Math.floor(min / 60) % 24 < 12 ? "AM" : "PM");
 /** "5:30–7 AM" */

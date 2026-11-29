@@ -1,7 +1,7 @@
 // review.js — the week on one page: plan against what got done, running, lifting and PRs, load and
 // recovery, body, and the key sessions coming up. #review opens on the week just finished (this week
 // on a Sunday); #review/<monday> shows any week.
-import { el, today, addDays, weekStart, weekday, DOW, fmtShort, fmtDay, fmtNum, round, mean, sum, mi, pace, paceFromSpeed, signed, compact, toast } from "../util.js";
+import { el, today, addDays, weekStart, weekday, DOW, fmtShort, fmtDay, fmtNum, round, mean, sum, mi, pace, paceFromSpeed, signed, compact, toast, emit } from "../util.js";
 import { state } from "../store.js";
 import { loadAll, streamsFor } from "../data.js";
 import { sessionsFor, weekFor, phaseFor, plannedRunMinutes } from "../plans/run-plan.js";
@@ -10,8 +10,10 @@ import { trainingContext, recoveryScore, formLabel, ergSessions, bodyWeights } f
 import { FOCUS_GROUPS, GROUP_LABEL } from "../library.js";
 import { MEASURES } from "./body.js";
 import { pageHead, section, statTile, statusChip, gradeChip, icon, KIND_ICON } from "./common.js";
+import { suggestAdjustments, adjustWeek, skipAdjustment } from "../plans/adapt.js";
 import { plannedFor } from "./run.js";
 
+const ADJ_TITLE = { swap: "Down week brought forward", ease: "Eased week", repeat: "Repeat week", longer: "Long run 5 minutes longer" };
 const STATUS = { done: ["done", "Done"], skipped: ["skipped", "Skipped"], missed: ["bad", "Missed"], planned: ["unknown", "Planned"] };
 const hm = (min) => `${Math.floor(min / 60)}:${String(Math.round(min % 60)).padStart(2, "0")}`;
 const pctTxt = (v) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(Math.round(v))}%`;
@@ -182,8 +184,23 @@ export async function render(root, { week } = {}) {
     const day = addDays(nmon, i);
     for (const se of sessionsFor(day)) if (!se.optional && (se.key || se.kind === "lift" || se.kind === "race")) nextKey.push({ day, se });
   }
-  if (nextKey.length) root.appendChild(section(nmon === weekStart(d) ? "This week" : nmon > d ? "Next week" : "The week after",
-    nw?.focus ? el("p", { class: "muted small review-focus" }, `${nw.down ? "Down week. " : ""}${nw.focus}`) : null,
+  // The plan bends: one suggested change for the week ahead, from what this week showed.
+  const adj = nw?.adjusted;
+  const changes = adj ? [el("section", { class: "card suggest done" },
+    el("div", { class: "eyebrow" }, "Changed for this week"),
+    el("h3", { class: "card-title" }, ADJ_TITLE[adj.type] || "Changed"),
+    adj.reason ? el("p", { class: "small" }, adj.reason) : null,
+    el("div", { class: "btn-row" }, el("button", { class: "btn ghost", onclick: async () => { await adjustWeek(nmon, null); toast("Back to the plan as written"); emit("data"); } }, "Undo")))]
+    : suggestAdjustments(data, mon, d, s).map((x) => el("section", { class: "card suggest" },
+      el("div", { class: "eyebrow" }, "Suggested change"),
+      el("h3", { class: "card-title" }, x.title),
+      el("p", { class: "small" }, x.why),
+      el("div", { class: "btn-row" },
+        el("button", { class: "btn accent", onclick: async () => { await adjustWeek(x.target, { type: x.type, from: x.from, reason: x.why }); toast("Plan changed"); emit("data"); } }, "Accept"),
+        el("button", { class: "btn ghost", onclick: async () => { await skipAdjustment(x.target, x.type); emit("data"); } }, "Not now"))));
+  if (nextKey.length || changes.length) root.appendChild(section(nmon === weekStart(d) ? "This week" : nmon > d ? "Next week" : "The week after",
+    ...changes,
+    nw?.focus ? el("p", { class: "muted small review-focus" }, `${nw.down && !nw.adjusted ? "Down week. " : ""}${nw.focus}`) : null,
     el("div", { class: "card list" }, nextKey.map((x) => el("div", { class: "list-row" }, icon(KIND_ICON[x.se.kind] || "wave", "kind-ico"),
       el("span", { class: "grow" }, el("strong", {}, x.se.title), el("span", { class: "muted small block" }, fmtDay(x.day))))))));
 

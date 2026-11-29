@@ -23,6 +23,7 @@ import * as log from "./views/log.js";
 import * as settings from "./views/settings.js";
 import * as body from "./views/body.js";
 import * as review from "./views/review.js";
+import * as lab from "./views/lab.js";
 import { loadMoves } from "./plans/adapt.js";
 import { refreshDerived } from "./derive.js";
 
@@ -44,6 +45,7 @@ const ROUTES = [
   [/^#body$/, () => [body.render, "stats", "Body", false]],
   [/^#review$/, () => [(r) => review.render(r), "stats", "Review", true]],
   [/^#review\/(\d{4}-\d{2}-\d{2})$/, (m) => [(r) => review.render(r, { week: m[1] }), "stats", "Review", true]],
+  [/^#lab$/, () => [lab.render, "stats", "Lab", true]],
 ];
 
 let current = null; // {hash, live, leave}
