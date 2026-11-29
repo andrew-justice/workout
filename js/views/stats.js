@@ -355,7 +355,7 @@ function loadSection(data, ctx, rows, from, d) {
   if (lr) sec.appendChild(note(lr.ratio >= 1.3 ? "warn" : "info", "Spike check", `Running load over the last 7 days is ${fmtNum(lr.ratio, 2)}× your 4-week average${lr.ratio >= 1.5 ? ": high, the range where injuries cluster. Keep the next runs easy and short." : lr.ratio >= 1.3 ? ": on the high side. Don't build on it." : lr.ratio < 0.8 ? ": a lighter stretch." : ": steady."}`));
   const race = s.raceDate || "2027-05-02";
   if (race > d) {
-    const rates = personalRates(data.acts, ctx.rest, ctx.max, d, s);
+    const rates = personalRates(data.acts, ctx.rest, ctx.max, d, s, matchLifts(data.acts, data.sets).byAct);
     const proj = projectForm(now, addDays(d, 1), race, (day) => plannedLoad(sessionsFor(day), rates));
     const end = proj.at(-1);
     if (end) {

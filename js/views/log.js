@@ -19,9 +19,8 @@ let streams = new Map();
 function dayItems(data, date, m) {
   const items = [];
   for (const a of data.actsByDate.get(date) || []) {
-    const c = categorize(a);
-    if (c === "lift" && m.byAct.has(a.id)) continue;
-    items.push({ type: "act", cat: c, a });
+    if (m.byAct.has(a.id)) continue;
+    items.push({ type: "act", cat: categorize(a), a });
   }
   const sets = workingSets(data.setsByDate.get(date) || []);
   for (const [name, arr] of groupBy(sets, (s) => s.workoutName || "Lift")) items.push({ type: "lift", cat: "lift", name, sets: arr, watch: m.byKey.get(`${date}|${name}`) || null });

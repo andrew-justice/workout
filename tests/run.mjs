@@ -238,6 +238,19 @@ const lifts = await page.evaluate(async () => {
 });
 ok(lifts.matched.includes("2026-11-23") && lifts.matched.includes("2026-11-02") && lifts.matched.length === 7,
   `watch-recorded lifts pair with logged sessions (${lifts.matched.length} of ${lifts.liftActs}: by set times on 11/23, by day for imported history)`);
+const generic = await page.evaluate(async () => {
+  const { matchLifts, dailyLoads, actLoad } = await import(new URL("js/insights.js", location.href).href);
+  const t = (h, m) => new Date(2026, 11, 1, h, m).getTime();
+  const set = (workoutName, h, m) => ({ date: "2026-12-01", workoutName, exercise: "DB Bench Press", reps: 10, weight: 60, loggedAt: t(h, m) });
+  const sets = [set("Upper A", 18, 10), set("Upper A", 18, 25), set("Upper A", 18, 40), set("Core", 18, 45), set("Core", 18, 48)];
+  const act = (id, h, m, min) => ({ id, sport: "Workout", name: "Workout", date: "2026-12-01", startEpoch: t(h, m) / 1000, elapsed: min * 60, moving: min * 60, avgHr: 118 });
+  const acts = [act("evening", 18, 0, 52), act("yard", 9, 0, 90)];
+  const m = matchLifts(acts, sets);
+  const loads = dailyLoads(acts, sets, 52, 185);
+  return { matched: [...m.byAct.keys()], keys: [...m.byKey.keys()].sort(), load: loads.get("2026-12-01"), acts: actLoad(acts[0], 52, 185) + actLoad(acts[1], 52, 185) };
+});
+ok(generic.matched.join() === "evening" && generic.keys.join() === "2026-12-01|Core,2026-12-01|Upper A" && Math.abs(generic.load - generic.acts) < 1e-9,
+  "a catch-all watch workout pairs only when sets were logged while it ran, and both plans logged inside it count once");
 await go("#log/day/2026-11-23");
 const day23 = await text();
 ok(/Watch: \d+:\d+/.test(day23) && !/Evening Strength/.test(day23), "a lift the watch also recorded shows once, with the watch's time and heart rate");

@@ -29,27 +29,35 @@ export function loggedLiftSessions(sets) {
 }
 
 /**
- * Pair strength workouts the watch recorded (they reach Strava as WeightTraining) with sessions logged
- * here, so one lift counts once: by overlapping time (sets logged during the watch workout, ±20 min),
- * or, for sessions without real set times, one-to-one on the same day.
+ * Pair the watch's recording of a lift with the session logged here, so one lift counts once.
+ * Strength workouts (Strava's WeightTraining) match by overlapping time (sets logged during the watch
+ * workout, ±20 min) or, for sessions without real set times, one-to-one on the same day. A catch-all
+ * workout (Strava's "Workout" or HIIT, which is how some other watch workout types arrive) matches
+ * only when sets were logged while it was running.
  */
 export function matchLifts(acts, sets) {
   const sessions = loggedLiftSessions(sets);
   const byDate = groupBy(sessions, (s) => s.date);
   const byAct = new Map(), byKey = new Map();
   const liftActs = acts.filter(isLiftAct);
-  const SLACK = 20 * 60 * 1000;
-  for (const a of liftActs) {
-    if (!a.startEpoch) continue;
-    const start = a.startEpoch * 1000, end = start + (a.elapsed || a.moving || 0) * 1000;
-    let best = null, bestOv = -Infinity;
-    for (const s of byDate.get(a.date) || []) {
-      if (s.t0 == null || byKey.has(s.key)) continue;
-      const ov = Math.min(end + SLACK, s.t1) - Math.max(start - SLACK, s.t0);
-      if (ov >= 0 && ov > bestOv) { best = s; bestOv = ov; }
+  const pass = (list, slack) => {
+    for (const a of list) {
+      if (!a.startEpoch) continue;
+      const start = a.startEpoch * 1000, end = start + (a.elapsed || a.moving || 0) * 1000;
+      const open = (byDate.get(a.date) || []).filter((s) => s.t0 != null && !byKey.has(s.key));
+      let best = null, bestOv = -Infinity;
+      for (const s of open) {
+        const ov = Math.min(end + slack, s.t1) - Math.max(start - slack, s.t0);
+        if (ov >= 0 && ov > bestOv) { best = s; bestOv = ov; }
+      }
+      if (!best) continue;
+      byAct.set(a.id, best);
+      // A second plan logged inside the same watch workout (all its sets while it ran) is the same workout.
+      for (const s of open) if (s === best || (s.t0 >= start && s.t1 <= end)) byKey.set(s.key, a);
     }
-    if (best) { byAct.set(a.id, best); byKey.set(best.key, a); }
-  }
+  };
+  pass(liftActs, 20 * 60 * 1000);
+  pass(acts.filter((a) => categorize(a) === "other"), 0);
   for (const [date, list] of groupBy(liftActs.filter((a) => !byAct.has(a.id)), (a) => a.date)) {
     const open = (byDate.get(date) || []).filter((s) => s.t0 == null && !byKey.has(s.key));
     if (list.length === 1 && open.length === 1) { byAct.set(list[0].id, open[0]); byKey.set(open[0].key, list[0]); }
@@ -124,8 +132,12 @@ export function pmc(loads, from, to) {
   return out;
 }
 
-/** What a typical minute of each kind costs you (last 8 weeks), and the daily background (walks etc.). */
-export function personalRates(acts, rest, max, date, settings) {
+/**
+ * What a typical minute of each kind costs you (last 8 weeks), and the daily background (walks etc.).
+ * `matched` (matchLifts().byAct) marks catch-all watch workouts that were really lifts.
+ */
+export function personalRates(acts, rest, max, date, settings, matched = new Map()) {
+  const isLift = (a) => isLiftAct(a) || matched.has(a.id);
   const since = addDays(date, -56);
   const rate = (list, dflt) => {
     const r = list.filter((a) => a.moving >= 600).map((a) => actLoad(a, rest, max) / (a.moving / 60));
@@ -136,9 +148,9 @@ export function personalRates(acts, rest, max, date, settings) {
   return {
     easy: rate(runs.filter((a) => a.avgHr <= settings.easyCap + 5), LOAD_PER_MIN.run),
     quality: rate(runs.filter((a) => a.avgHr > settings.easyCap + 5), LOAD_PER_MIN.quality),
-    lift: rate(acts.filter((a) => isLiftAct(a) && a.date >= since), LOAD_PER_MIN.lift),
+    lift: rate(acts.filter((a) => isLift(a) && a.date >= since), LOAD_PER_MIN.lift),
     erg: rate(acts.filter((a) => isErg(a) && !isWalk(a) && a.date >= since), LOAD_PER_MIN.erg),
-    background: sum(acts.filter((a) => a.date >= bgFrom && a.date < date && !isRun(a) && !isLiftAct(a) && !(isErg(a) && !isWalk(a))).map((a) => actLoad(a, rest, max))) / 28,
+    background: sum(acts.filter((a) => a.date >= bgFrom && a.date < date && !isRun(a) && !isLift(a) && !(isErg(a) && !isWalk(a))).map((a) => actLoad(a, rest, max))) / 28,
   };
 }
 
