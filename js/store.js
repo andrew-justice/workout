@@ -1,12 +1,15 @@
 // store.js — settings + in-memory app state shared by all views.
 import { kv } from "./db.js";
 
-export const THEMES = ["paper", "carbon", "forest", "iron", "midnight", "amber", "crimson", "slate"];
-export const DARK_THEMES = new Set(["carbon", "midnight", "crimson"]);
+export const THEMES = ["paper", "carbon", "forest", "iron", "midnight", "amber", "crimson", "slate", "obsidian", "graphite", "moss", "aurora", "nightshift"];
+export const DARK_THEMES = new Set(["carbon", "midnight", "crimson", "obsidian", "graphite", "moss", "aurora", "nightshift"]);
+export const THEME_NAME = { nightshift: "night shift" };
 
 export const DEFAULT_SETTINGS = {
-  // look & feel (v1 keys kept as-is)
+  // look & feel (v1 keys kept as-is). theme "auto" follows the iPhone's Dark Mode: themeDay / themeNight.
   theme: "paper",
+  themeDay: "paper",
+  themeNight: "obsidian",
   weightIncrement: 5,
   repIncrement: 1,
   defaultRPE: "",
@@ -32,6 +35,10 @@ export const DEFAULT_SETTINGS = {
   liftDayC: "Upper C · Arms & Delts (optional)",
   muscleTargetLo: 10,
   muscleTargetHi: 20,
+  // gear: Bowflex 1090 dumbbells, barbell/curl bar, 840 kettlebell (lb)
+  equipDbMin: 10, equipDbMax: 90, equipDbStep: 5,
+  equipBbMin: 20, equipBbMax: 180, equipBbStep: 5,
+  equipKb: "8, 12, 20, 25, 30, 35, 40",
   // data
   stravaHistoryDays: 365,
 };
@@ -56,12 +63,29 @@ export async function saveSettings(patch = {}) {
 }
 export const S = () => state.settings;
 
+const darkQuery = typeof matchMedia === "function" ? matchMedia("(prefers-color-scheme: dark)") : null;
+let followingSystem = false;
+/** The theme to paint: a fixed choice, or for "auto" the day or night pick by the system appearance. */
+export function resolveTheme(theme = state.settings.theme) {
+  if (theme === "auto") theme = darkQuery?.matches ? state.settings.themeNight : state.settings.themeDay;
+  return THEMES.includes(theme) ? theme : "paper";
+}
 export function applyTheme(theme = state.settings.theme) {
   const root = document.documentElement;
-  root.dataset.theme = THEMES.includes(theme) ? theme : "paper";
+  const t = resolveTheme(theme);
+  root.dataset.theme = t;
   document.body.dataset.haptics = state.settings.haptic === "off" ? "off" : "on";
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.setAttribute("content", getComputedStyle(root).getPropertyValue("--paper").trim() || "#F5F1E8");
+  // Remembered for the first paint of the next launch (IndexedDB isn't ready that early).
+  try {
+    localStorage.setItem("wt.theme", t);
+    if (theme === "auto") localStorage.setItem("wt.themeAuto", `${state.settings.themeDay}|${state.settings.themeNight}`); else localStorage.removeItem("wt.themeAuto");
+  } catch { /* private mode */ }
+  if (!followingSystem && darkQuery?.addEventListener) {
+    followingSystem = true;
+    darkQuery.addEventListener("change", () => { if (state.settings.theme === "auto") applyTheme(); });
+  }
 }
 
 /** Plans the app can start sessions from: local edits (incl. built-ins), falling back to snapshot. */

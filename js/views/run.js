@@ -1,5 +1,5 @@
 // run.js — Run hub: the next run's brief, this week's runs, Bloomsday projection, recent runs.
-import { el, today, addDays, fmtDay, relDay, weekStart, mi, fmtDur, pace, paceFromSpeed, DOW, emit } from "../util.js";
+import { el, clear, today, addDays, fmtDay, fmtShort, relDay, weekStart, weekday, mi, fmtDur, pace, paceFromSpeed, DOW, emit } from "../util.js";
 import { state } from "../store.js";
 import { kv } from "../db.js";
 import { loadAll, setCheck, streamsFor } from "../data.js";
@@ -7,6 +7,9 @@ import { sessionsFor, planStatus, watchRecipe, PLAN, phaseFor } from "../plans/r
 import { completion, analyzeRun, isRun, recentBests, projectRace, parseHMS, readiness } from "../analytics.js";
 import { pageHead, section, icon, statusChip, gradeChip, emptyState } from "./common.js";
 import { outlineNode } from "./coach.js";
+import { lineChart, chartCard } from "../charts.js";
+import { projectionTrend, raceSplits } from "../insights.js";
+import { moveTargets, moveSession } from "../plans/adapt.js";
 
 const enc = encodeURIComponent;
 const isRunSession = (s) => s.kind === "run" || s.kind === "race";
@@ -33,6 +36,9 @@ export function briefCard(se, date, data, { compact = false } = {}) {
   const recipe = watchRecipe(se);
   const recipeNode = recipe ? el("ol", { class: "recipe", hidden: true }, recipe.map((l) => el("li", {}, l))) : null;
   const swap = date === today() && r.level === "bad" && se.key;
+  // Recovery day on a key run: offer to move it to a free day later this week instead of losing it.
+  const t = swap && !st ? moveTargets(data, addDays(today(), 1), se) : null;
+  const to = t ? t.best[0] || t.ok[0] : null;
   return el("section", { class: "card brief" },
     el("div", { class: "brief-head" },
       el("div", {},
@@ -40,11 +46,13 @@ export function briefCard(se, date, data, { compact = false } = {}) {
         el("h3", { class: "card-title" }, se.title)),
       st ? statusChip(st, st === "done" ? "Done" : "Skipped") : se.key ? el("span", { class: "chip key" }, "Key") : null),
     el("p", { class: "brief-detail" }, se.detail),
+    se.movedFrom ? el("p", { class: "muted small" }, `Moved from ${fmtDay(se.movedFrom)}.`) : null,
     swap ? el("p", { class: "callout warn" }, icon("alert"), `Readiness says recover: swap this for an easy 30–40 min at HR ≤${state.settings.easyCap}.`) : null,
     compact || !se.steps ? null : outlineNode(se.steps),
     el("div", { class: "btn-row" },
       se.steps ? el("a", { class: "btn accent", href: `#run/coach/${enc(se.id)}` }, icon("play"), "Coach me") : null,
       swap ? el("a", { class: "btn outline", href: "#run/coach/free-easy-35" }, "Easy 35 instead") : null,
+      to ? el("button", { class: "btn outline", onclick: async () => { await moveSession(se.id, to); refresh(); } }, `Move to ${DOW[weekday(to)]}`) : null,
       recipe ? el("button", { class: "btn outline", "aria-expanded": "false", onclick: (e) => {
         const open = recipeNode.hidden; recipeNode.hidden = !open; e.currentTarget.setAttribute("aria-expanded", String(open));
       } }, icon("watch"), "Watch setup") : null,
@@ -143,5 +151,35 @@ function projectionCard(data) {
     gap != null ? (gap > 0 ? ` ${fmtDur(gap)} to find by May — the winter engine block and the March 5K are where it comes from.` : " You're on goal pace already.") : ""));
   if (proj.length > 1) card.appendChild(el("p", { class: "muted small" }, `From your ${proj[1].from}: ${fmtDur(proj[1].time)}.`));
   card.appendChild(el("p", { class: "muted small" }, `Riegel (exponent 1.06) to ${km} km, plus ${s.hillPenaltySec} s for Doomsday Hill.`));
+  const trend = projectionTrend(data.acts, s, 16);
+  if (trend.length >= 2) card.appendChild(chartCard("Projection by week", "Lower is faster. The line is your goal.",
+    lineChart({ series: [{ name: "Projected", points: trend }], ref: goal ? { y: goal, label: "goal" } : null, fmt: (v) => fmtDur(v) }),
+    { cols: ["Week", "Projected"], rows: trend.slice().reverse().map((p) => [fmtShort(p.x), fmtDur(p.y)]) }));
+  card.appendChild(splitsBlock(goal, best.time));
   return card;
+}
+
+/** Race-day mile splits for the goal or the current projection, paced by effort. */
+function splitsBlock(goal, projected) {
+  const s = state.settings;
+  const opts = [goal ? ["Goal", goal] : null, ["Projection", projected]].filter(Boolean);
+  let pick = 0;
+  const host = el("div", {});
+  const wrap = el("details", { class: "howto splits" }, el("summary", {}, "Race-day splits"), host);
+  const paint = () => {
+    clear(host);
+    const [label, t] = opts[pick];
+    const plan = raceSplits(t, s);
+    host.appendChild(el("div", { class: "chips-row", role: "tablist", "aria-label": "Pace for" }, opts.map(([l, v], i) =>
+      el("button", { class: `chip ${i === pick ? "on" : ""}`, role: "tab", "aria-selected": String(i === pick), onclick: () => { pick = i; paint(); } }, `${l} ${fmtDur(v)}`))));
+    host.appendChild(el("div", { class: "table-wrap" }, el("table", { class: "data-table splits-table" },
+      el("thead", {}, el("tr", {}, ["Mile", "Split", "Pace", "Clock"].map((h) => el("th", {}, h)))),
+      el("tbody", {}, plan.rows.flatMap((r) => [el("tr", { class: r.note ? "has-note" : "" },
+        el("td", { class: "mono" }, r.label), el("td", { class: "mono" }, fmtDur(r.split)), el("td", { class: "mono" }, `${pace(r.pacePerMi)}/mi`),
+        el("td", { class: "mono" }, fmtDur(r.cum))),
+        r.note ? el("tr", { class: "split-note" }, el("td", { colspan: "4", class: "wrap small" }, r.note)) : null].filter(Boolean))))));
+    host.appendChild(el("p", { class: "muted small" }, `${label} ${fmtDur(t)} averages ${pace(plan.avgPerMi)}/mi. The first 2 km run 5 s/km over (crowded start)${plan.bloomsday ? `, Doomsday Hill (about miles 4.3–5.0, cresting at the Vulture with 2.46 to go) takes the ${s.hillPenaltySec} s hill allowance,` : ""} and the rest of the course gets it back evenly. Run the hills by effort; these splits are where that effort should land.`));
+  };
+  paint();
+  return wrap;
 }

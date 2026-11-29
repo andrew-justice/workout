@@ -5,6 +5,7 @@ import { state, activePlans } from "../store.js";
 import { loadAll } from "../data.js";
 import { exerciseHistory, nextTarget, e1rm, workingSets } from "../analytics.js";
 import { canon, classify, GROUP_LABEL } from "../library.js";
+import { equipFor } from "../equipment.js";
 import { lineChart, columnChart, chartCard } from "../charts.js";
 import { section, statTile, backLink, emptyState } from "./common.js";
 
@@ -38,7 +39,7 @@ export async function render(root, { name }) {
   const item = Object.values(plans[state.settings.liftPlan] || {}).flat().find((it) => canon(it.exercise) === key)
     || Object.values(plans).flatMap((p) => Object.values(p).flat()).find((it) => canon(it.exercise) === key);
   if (item) {
-    const t = nextTarget(item, hist, +state.settings.weightIncrement || 5);
+    const t = nextTarget(item, hist, +state.settings.weightIncrement || 5, { equip: equipFor(item.exercise) });
     root.appendChild(el("p", { class: `callout ${t.up ? "up" : "info"}` }, el("span", {}, el("strong", {}, "Next time: "), t.text)));
   }
 

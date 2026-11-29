@@ -1,5 +1,5 @@
 // app.js — boot, router, top bar, service worker.
-import { $, el, clear, toast, on, debounce, sheet, uid } from "./util.js";
+import { $, el, clear, toast, on, emit, debounce, sheet, uid } from "./util.js";
 import { openDB, kv, repairUtcDates } from "./db.js";
 import { state, loadSettings, applyTheme } from "./store.js";
 import { handleRedirect } from "./strava.js";
@@ -21,6 +21,9 @@ import * as stats from "./views/stats.js";
 import * as exercise from "./views/exercise.js";
 import * as log from "./views/log.js";
 import * as settings from "./views/settings.js";
+import * as body from "./views/body.js";
+import { loadMoves } from "./plans/adapt.js";
+import { refreshDerived } from "./derive.js";
 
 // route → [view, tab, title, live (re-render on data changes)]
 const ROUTES = [
@@ -37,6 +40,7 @@ const ROUTES = [
   [/^#log$/, () => [log.render, "log", "Log", true]],
   [/^#log\/day\/(\d{4}-\d{2}-\d{2})$/, (m) => [(r) => log.renderDay(r, { date: m[1] }), "log", "Day", true]],
   [/^#settings$/, () => [settings.render, "", "Settings", false]],
+  [/^#body$/, () => [body.render, "stats", "Body", false]],
 ];
 
 let current = null; // {hash, live, leave}
@@ -136,7 +140,6 @@ async function boot() {
   }
   await loadSettings();
   applyTheme();
-  try { localStorage.setItem("wt.theme", state.settings.theme); } catch { /* fine */ }
   const fixed = await repairUtcDates();
   if (fixed) console.info(`[migrate] re-dated ${fixed} sets to local dates`);
   state.snapshot = (await kv.get("snapshot")) || null;
@@ -152,6 +155,7 @@ async function boot() {
     await kv.set("activeSession", state.activeSession);
   }
   await seedPlans();
+  await loadMoves();
   fillIcons();
   wireRestBar();
   wireTopbar();
@@ -173,6 +177,8 @@ async function boot() {
   }
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") maybeAutoSync(); });
   registerSW();
+  // Load, efficiency and recovery numbers for activities synced before this version (or after a settings change).
+  setTimeout(() => refreshDerived().then((n) => { if (n) emit("data"); }).catch((e) => console.warn("[derive]", e)), 300);
   // The app is the system of record now: ask the browser not to evict its storage (no prompt on iOS).
   try { if (navigator.storage?.persist && !(await navigator.storage.persisted())) navigator.storage.persist().catch(() => {}); } catch { /* fine */ }
 }

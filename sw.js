@@ -3,14 +3,14 @@
 // and the page offers a reload. Strava, Health and anything off-site go straight
 // to the network. The sibling Erg Race app (./erg-race/) has its own worker.
 
-const VERSION = "wt-v2.0.1";
+const VERSION = "wt-v2.1.0";
 const SHELL = [
   "./", "./index.html", "./manifest.webmanifest", "./css/app.css",
   "./icons/icon-192.png", "./icons/icon-512.png", "./icons/apple-touch-icon.png",
   "./js/app.js", "./js/actions.js", "./js/analytics.js", "./js/audio.js", "./js/backup.js", "./js/charts.js", "./js/csv.js", "./js/data.js", "./js/db.js",
-  "./js/health.js", "./js/library.js", "./js/rest.js", "./js/store.js", "./js/strava.js", "./js/util.js",
-  "./js/plans/lift-plans.js", "./js/plans/run-plan.js",
-  "./js/views/coach.js", "./js/views/common.js", "./js/views/exercise.js", "./js/views/lift.js", "./js/views/log.js", "./js/views/plans.js",
+  "./js/derive.js", "./js/equipment.js", "./js/health.js", "./js/insights.js", "./js/library.js", "./js/musclemap.js", "./js/rest.js", "./js/store.js", "./js/strava.js", "./js/util.js",
+  "./js/plans/adapt.js", "./js/plans/lift-plans.js", "./js/plans/run-plan.js",
+  "./js/views/body.js", "./js/views/coach.js", "./js/views/common.js", "./js/views/exercise.js", "./js/views/lift.js", "./js/views/log.js", "./js/views/plans.js",
   "./js/views/quicklog.js", "./js/views/run.js", "./js/views/rundetail.js", "./js/views/session.js",
   "./js/views/settings.js", "./js/views/stats.js", "./js/views/today.js",
 ];

@@ -7,11 +7,12 @@
 //   activities  (v2) Strava activities          keyPath id
 //   streams     (v2) Strava streams per activity keyPath id
 //   health      (v2) one row per local day       keyPath date
+//   photos      (v3) progress photos (JPEG bytes) keyPath id
 
 import { localDate } from "./util.js";
 
 const DB_NAME = "workout-tracker";
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 let dbPromise;
 
 export function openDB() {
@@ -32,6 +33,10 @@ export function openDB() {
       }
       if (!db.objectStoreNames.contains("streams")) db.createObjectStore("streams", { keyPath: "id" });
       if (!db.objectStoreNames.contains("health")) db.createObjectStore("health", { keyPath: "date" });
+      if (!db.objectStoreNames.contains("photos")) {
+        const p = db.createObjectStore("photos", { keyPath: "id" });
+        p.createIndex("date", "date");
+      }
     };
     req.onblocked = () => {
       const t = document.getElementById("toast");
@@ -107,6 +112,7 @@ export const activities = {
 
 export const streams = {
   get: async (id) => wrap((await store("streams")).get(id)),
+  keys: async () => wrap((await store("streams")).getAllKeys()),
   put: (rec) => write("streams", (st) => st.put(rec)),
   clear: () => write("streams", (st) => st.clear()),
 };
@@ -118,6 +124,13 @@ export const health = {
   del: (date) => write("health", (st) => st.delete(date)),
   bulkPut: (recs) => bulk("health", (st) => { for (const r of recs) st.put(r); return recs.length; }),
   clear: () => write("health", (st) => st.clear()),
+};
+
+export const photos = {
+  all: async () => wrap((await store("photos")).getAll()),
+  put: (rec) => write("photos", (st) => st.put(rec)),
+  del: (id) => write("photos", (st) => st.delete(id)),
+  clear: () => write("photos", (st) => st.clear()),
 };
 
 /**
@@ -193,7 +206,7 @@ export async function eraseAll() {
 export async function counts() {
   const db = await openDB();
   const out = {};
-  await Promise.all(["sets", "activities", "health", "streams"].map((n) => new Promise((resolve) => {
+  await Promise.all(["sets", "activities", "health", "streams", "photos"].map((n) => new Promise((resolve) => {
     const req = db.transaction(n).objectStore(n).count();
     req.onsuccess = () => { out[n] = req.result; resolve(); }; req.onerror = () => { out[n] = 0; resolve(); };
   })));

@@ -15,14 +15,15 @@ export async function streamsFor(ids) {
 
 export async function loadAll(force = false) {
   if (cache && !force) return cache;
-  const [acts, allSets, days, checks, healthMeta, strava, backupMeta, bodyWeights] = await Promise.all([
+  const [acts, allSets, days, checks, healthMeta, strava, backupMeta, bodyWeights, measurements] = await Promise.all([
     activities.all(), sets.all(), healthDays(), kv.get("planChecks"), kv.get("healthMeta"), kv.get("strava"),
-    kv.get("backupMeta"), kv.get("bodyWeights"),
+    kv.get("backupMeta"), kv.get("bodyWeights"), kv.get("measurements"),
   ]);
   acts.sort((a, b) => b.start.localeCompare(a.start));
   cache = {
     acts, sets: allSets, days, checks: checks || {}, healthMeta: healthMeta || null,
     strava: strava || {}, backupMeta: backupMeta || null, bodyWeights: bodyWeights || [],
+    measurements: (measurements || []).slice().sort((a, b) => a.date.localeCompare(b.date)),
     actsByDate: groupBy(acts, (a) => a.date),
     setsByDate: groupBy(allSets, (s) => s.date),
   };

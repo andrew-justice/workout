@@ -15,7 +15,7 @@ try { ({ chromium } = require("playwright")); } catch { ({ chromium } = require(
 const HERE = dirname(fileURLToPath(import.meta.url));
 const OUT = join(HERE, "out");
 const SHOTS = process.argv.includes("--shots");
-const THEMES = ["paper", "carbon", "forest", "iron", "midnight", "amber", "crimson", "slate"];
+const THEMES = ["paper", "carbon", "forest", "iron", "midnight", "amber", "crimson", "slate", "obsidian", "graphite", "moss", "aurora", "nightshift"];
 let failures = 0, passes = 0;
 const ok = (cond, msg) => { if (cond) { passes++; console.log(`  ✓ ${msg}`); } else { failures++; console.log(`  ✖ ${msg}`); } };
 
@@ -126,7 +126,7 @@ const dbState = await idb(async () => {
     strava: await get("kv", "strava"), acts: (await all("activities")).length, detailed: (await all("activities")).filter((a) => a.detailAt).length, streams: (await all("streams")).length, url: location.href };
   db.close(); return out;
 });
-ok(dbState.version === 2, `database upgraded in place to v2 (stores: ${dbState.stores.join(", ")})`);
+ok(dbState.version === 3 && dbState.stores.includes("photos"), `database upgraded in place to v3 (stores: ${dbState.stores.join(", ")})`);
 ok(dbState.sets.length === seed.sets.length, `all ${seed.sets.length} v1 sets kept`);
 const eve = dbState.sets.filter((s) => s.loggedAt === new Date(2026, 10, 23, 20, 15).getTime() || s.dateRepairedFrom);
 ok(eve.length >= 1 && eve.every((s) => s.date === "2026-11-23"), "unsynced evening sets re-dated from the UTC day (11/24) to the local day (11/23)");
@@ -218,6 +218,107 @@ const vo2Row = await idb(async (d) => {
 }, vo2Date);
 ok(vo2Row?.vo2 === 46.1 && vo2Row?.rhr != null, `VO₂ max typed in Settings lands on that day's Health row (${vo2Row?.vo2}, resting HR kept: ${vo2Row?.rhr})`);
 ok(/46\.1 ml\/kg\/min/.test(await text()), "the reading is listed under VO₂ max");
+
+// ── 2c. 2.1: one lift counted once, training load, recovery score, insights, gear, plan moves, body ──
+console.log("\n2c. Load, recovery, insights, gear, plan moves, body");
+const mod = (path) => `new URL(${JSON.stringify(path)}, location.href).href`;
+await page.waitForTimeout(600);
+const drv = await idb(async () => {
+  const db = await new Promise((r) => { const q = indexedDB.open("workout-tracker"); q.onsuccess = () => r(q.result); });
+  const all = await new Promise((r) => { const q = db.transaction("activities").objectStore("activities").getAll(); q.onsuccess = () => r(q.result); });
+  db.close(); return { n: all.length, withLoad: all.filter((a) => a.drv?.load > 0).length, withEf: all.filter((a) => a.drv?.ef).length, streamed: all.filter((a) => a.drv?.stream).length };
+});
+ok(drv.withLoad === drv.n && drv.withEf > 5, `every activity carries a training load (${drv.withLoad}/${drv.n}); ${drv.withEf} easy runs have an efficiency figure, ${drv.streamed} from heart-rate streams`);
+const lifts = await page.evaluate(async () => {
+  const { loadAll } = await import(new URL("js/data.js", location.href).href);
+  const { matchLifts } = await import(new URL("js/insights.js", location.href).href);
+  const data = await loadAll(true);
+  const m = matchLifts(data.acts, data.sets);
+  return { matched: [...m.byAct.values()].map((x) => x.date).sort(), liftActs: data.acts.filter((a) => a.sport === "WeightTraining").length };
+});
+ok(lifts.matched.includes("2026-11-23") && lifts.matched.includes("2026-11-02") && lifts.matched.length === 7,
+  `watch-recorded lifts pair with logged sessions (${lifts.matched.length} of ${lifts.liftActs}: by set times on 11/23, by day for imported history)`);
+await go("#log/day/2026-11-23");
+const day23 = await text();
+ok(/Watch: \d+:\d+/.test(day23) && !/Evening Strength/.test(day23), "a lift the watch also recorded shows once, with the watch's time and heart rate");
+await go("#log");
+ok((await page.locator(".feed .chip.small", { hasText: "watch" }).count()) >= 2, "the Log marks lifts the watch also recorded");
+await go("#today");
+const score = +(await page.locator(".score-num").first().innerText().catch(() => "0"));
+ok(score >= 1 && score <= 33 && /Recovery score/.test(await text()), `Today shows a recovery score, capped by the Recover rule (${score})`);
+await go("#stats");
+const st21 = await text();
+ok(/Training load/i.test(st21) && /Fitness/i.test(st21) && /Fatigue/i.test(st21) && /Form, projected to/.test(st21) && /Race day: form [+−]?\d+/.test(st21), "Stats has fitness, fatigue, form and race-day form");
+ok(/Aerobic efficiency/.test(st21) && /Cadence/.test(st21) && /BikeErg and RowErg/.test(st21), "efficiency, cadence and erg cards");
+ok(/Set quality, last 4 weeks/.test(st21) && /Pull : push/i.test(st21) && (await page.locator("#strength .muscle-map").count()) === 1, "set quality, push:pull and the muscle map");
+ok(/Recovery score/.test(st21) && /Spike check/i.test(st21), "recovery score trend and the running load spike check");
+await shot("08-stats-load");
+await go("#lift");
+ok((await page.locator(".muscle-map path, .muscle-map rect, .muscle-map ellipse").count()) > 30, "Lift shows this week's muscle map");
+await go("#run");
+ok(/Projection by week/.test(await text()), "race projection trend by week");
+await page.locator("details.splits summary").click();
+const splits = await page.evaluate(() => [...document.querySelectorAll("details.splits tbody tr:not(.split-note)")].map((tr) => [...tr.children].map((td) => td.textContent)));
+const secs = (t) => t.split(":").reduce((a, x) => a * 60 + +x, 0);
+ok(splits.length === 8 && splits.at(-1)[3] === "1:03:00" && secs(splits[4][1]) > secs(splits[2][1]) + 5,
+  `race-day splits finish on the 1:03:00 goal, slowest on the Doomsday mile (${splits.map((r) => r[1]).join(" ")})`);
+await shot("08-run-splits");
+const unit = await page.evaluate(async () => {
+  const a = await import(new URL("js/analytics.js", location.href).href);
+  const e = await import(new URL("js/equipment.js", location.href).href);
+  const i = await import(new URL("js/insights.js", location.href).href);
+  const u = await import(new URL("js/util.js", location.href).href);
+  const hist = (w, reps) => [{ date: "2026-11-20", sets: reps.map((r, k) => ({ weight: w, reps: r, rpe: 8, setNum: k + 1 })), top: { weight: w, reps: reps[0] } }];
+  const item = { targetReps: "8-12", targetSets: "3" };
+  const loads = new Map(); let d = "2026-01-01";
+  for (let k = 0; k < 200; k++) { loads.set(d, 50); d = u.addDays(d, 1); }
+  const last = i.pmc(loads, "2026-07-01", u.addDays(d, -1)).at(-1);
+  const days = Array.from({ length: 30 }, (_, k) => ({ date: `2026-10-${String(k + 1).padStart(2, "0")}`, rhr: 55, hrv: 50, sleepMin: 450, resp: k === 29 ? 16.1 : 14.2, wtemp: k === 29 ? 98.0 : 96.8 }));
+  return {
+    kind: ["Dumbbell Bench Press", "Pendlay Barbell Row", "Hammer Curl", "Kettlebell Swing", "Push-Up"].map(e.equipFor),
+    up: a.nextTarget(item, hist(60, [12, 12, 12]), 5, { equip: "db" }), cap: a.nextTarget(item, hist(90, [12, 12, 12]), 5, { equip: "db" }),
+    kb: a.nextTarget(item, hist(12, [12, 12, 12]), 5, { equip: "kb" }), deload: a.nextTarget(item, hist(115, [8, 8, 7]), 5, { equip: "bb", deload: true }),
+    ctl: last.ctl, tsb: last.tsb, ill: a.readiness(days, [], "2026-10-30", { easyCap: 145, thrHi: 168 }).illness,
+  };
+});
+ok(unit.kind.join() === "db,bb,db,kb," && unit.up.weight === 65, `gear read from the exercise name (${unit.kind.join(", ")}); 60 → ${unit.up.weight} on the dumbbells`);
+ok(unit.cap.weight === 90 && unit.cap.cap && /most your dumbbells go/.test(unit.cap.text), `at 90 lb the target turns to reps and tempo (${unit.cap.text})`);
+ok(unit.kb.weight === 20 && unit.deload.weight === 105 && unit.deload.deload, `kettlebell steps to its next setting (12 → ${unit.kb.weight}); a stalled lift gets a reset week (115 → ${unit.deload.weight})`);
+ok(Math.abs(unit.ctl - 49.6) < 1 && Math.abs(unit.tsb) < 1, `steady daily load of 50 settles fitness at ${unit.ctl.toFixed(1)}, form near 0`);
+ok(unit.ill.length === 2 && /Breathing rate/.test(unit.ill[0]) && /1\.2 °F/.test(unit.ill[1]), `illness signals from breathing rate and wrist temperature (${unit.ill.join(" ")})`);
+const adapt = await page.evaluate(async () => {
+  const { loadAll } = await import(new URL("js/data.js", location.href).href);
+  const ad = await import(new URL("js/plans/adapt.js", location.href).href);
+  const rp = await import(new URL("js/plans/run-plan.js", location.href).href);
+  const data = await loadAll(true);
+  const missed = ad.missedKeyRuns(data, "2026-12-17");
+  const t = missed[0] ? ad.moveTargets(data, "2026-12-17", missed[0]) : null;
+  if (missed[0] && t?.best[0]) await ad.moveSession(missed[0].id, t.best[0]);
+  const there = rp.sessionsFor(t?.best[0] || "2026-12-17").map((x) => ({ title: x.title, movedFrom: x.movedFrom || null }));
+  const origin = rp.sessionsFor("2026-12-15").map((x) => x.title);
+  if (missed[0]) await ad.moveSession(missed[0].id, null);
+  return { missed: missed.map((x) => `${x.date} ${x.title}`), best: t?.best || [], there, origin, back: rp.sessionsFor("2026-12-15").map((x) => x.title) };
+});
+ok(adapt.missed[0] === "2026-12-15 Husky fartlek 6 × 1 min" && adapt.best[0] === "2026-12-17", `a missed key run is offered a free day later that week (${adapt.missed[0]} → ${adapt.best[0]})`);
+ok(adapt.there.some((x) => x.movedFrom === "2026-12-15") && !adapt.there.some((x) => /Husky easy run/.test(x.title)) && !adapt.origin.some((x) => /fartlek/.test(x)) && adapt.back.some((x) => /fartlek/.test(x)),
+  `moving it replaces that day's easy run instead of stacking, and it can go back (${adapt.there.map((x) => x.title).join(" + ")})`);
+await go("#body");
+const mIn = page.locator(".card.form input[type=number]");
+await mIn.nth(0).fill("49.5"); await mIn.nth(1).fill("42"); await mIn.nth(2).fill("15.25"); await mIn.nth(3).fill("34");
+await page.getByRole("button", { name: "Save" }).click(); await page.waitForTimeout(700);
+ok(/49\.5/.test(await text()) && /Shoulders/.test(await text()), "measurements saved and listed");
+const png = await page.screenshot({ clip: { x: 0, y: 0, width: 120, height: 160 } });
+const photoPath = join(OUT, "photo.png");
+await writeFile(photoPath, png);
+for (let k = 0; k < 2; k++) {
+  const [fc] = await Promise.all([page.waitForEvent("filechooser"), page.getByRole("button", { name: "Add photo" }).click()]);
+  await fc.setFiles(photoPath); await page.waitForTimeout(1000);
+}
+ok((await page.locator(".photo-thumb").count()) === 2 && (await page.locator(".compare-pair img").count()) === 2, "progress photos save and compare side by side");
+ok(await noOverflow(), "Body fits the phone width");
+await shot("09-body");
+await go("#stats");
+ok(/Measurements/.test(await text()) && /Measurements and progress photos/.test(await text()), "Stats shows the measurements and links to photos");
 
 // ── 3. every tab renders ───────────────────────────────────────────
 console.log("\n3. Tabs");
@@ -335,7 +436,8 @@ const countAll = (pg) => pg.evaluate(async () => {
   const db = await new Promise((r) => { const q = indexedDB.open("workout-tracker"); q.onsuccess = () => r(q.result); });
   const n = (st) => new Promise((r) => { const q = db.transaction(st).objectStore(st).count(); q.onsuccess = () => r(q.result); });
   const plans = await new Promise((r) => { const q = db.transaction("kv").objectStore("kv").get("planEdits"); q.onsuccess = () => r(q.result); });
-  const out = { sets: await n("sets"), activities: await n("activities"), health: await n("health"), plans: Object.keys(plans || {}).filter((k) => plans[k]).sort() };
+  const ms = await new Promise((r) => { const q = db.transaction("kv").objectStore("kv").get("measurements"); q.onsuccess = () => r(q.result); });
+  const out = { sets: await n("sets"), activities: await n("activities"), health: await n("health"), measurements: (ms || []).length, plans: Object.keys(plans || {}).filter((k) => plans[k]).sort() };
   db.close(); return out;
 });
 await go("#settings");
@@ -349,7 +451,7 @@ const py = spawnSync("python3", ["-c", "import sys,zipfile,csv,io,json; z=zipfil
 if (py.status === 0) {
   const listing = JSON.parse(py.stdout);
   const names = Object.keys(listing).map((n) => n.replace(/_\d{4}-\d{2}-\d{2}\.csv$/, ""));
-  ok(["workout_lifts", "workout_activities", "workout_health", "workout_bodyweight", "workout_plans"].every((n) => names.includes(n)), `zip opens with Python and holds 5 CSVs (${names.join(", ")})`);
+  ok(["workout_lifts", "workout_activities", "workout_health", "workout_bodyweight", "workout_measurements", "workout_plans"].every((n) => names.includes(n)), `zip opens with Python and holds 6 CSVs (${names.join(", ")})`);
   const rowsOf = (prefix) => listing[Object.keys(listing).find((n) => n.startsWith(prefix))] - 1;
   ok(rowsOf("workout_lifts") === before7.sets && rowsOf("workout_activities") === before7.activities && rowsOf("workout_health") === before7.health,
     `CSV rows match the phone: ${rowsOf("workout_lifts")} sets, ${rowsOf("workout_activities")} activities, ${rowsOf("workout_health")} Health days`);
@@ -369,8 +471,8 @@ await pR.goto(`${BASE}#settings`); await pR.waitForTimeout(1000);
 const pick = async (paths) => { const [fc] = await Promise.all([pR.waitForEvent("filechooser"), pR.getByRole("button", { name: "Restore from CSV" }).click()]); await fc.setFiles(paths); await pR.waitForTimeout(1500); };
 await pick([zipPath]);
 const after7 = await countAll(pR);
-ok(after7.sets === before7.sets && after7.activities === before7.activities && after7.health === before7.health,
-  `restore on an empty phone brings everything back (${after7.sets} sets, ${after7.activities} activities, ${after7.health} Health days)`);
+ok(after7.sets === before7.sets && after7.activities === before7.activities && after7.health === before7.health && after7.measurements === before7.measurements && before7.measurements > 0,
+  `restore on an empty phone brings everything back (${after7.sets} sets, ${after7.activities} activities, ${after7.health} Health days, ${after7.measurements} measurement days)`);
 ok(before7.plans.every((n) => after7.plans.includes(n)), `plans restored (${after7.plans.join(", ")})`);
 await pick([zipPath]);
 const again7 = await countAll(pR);
@@ -452,8 +554,23 @@ for (const t of THEMES) {
   const bg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
   ok((await page.evaluate(() => document.documentElement.dataset.theme)) === t && bg !== "rgba(0, 0, 0, 0)", `${t}: applied (body ${bg})`);
   ok(await noOverflow(), `${t}: Today fits 390 px`);
-  if (SHOTS && ["paper", "carbon", "midnight"].includes(t)) { await shot(`06-today-${t}`); await go("#stats"); await page.waitForTimeout(500); await shot(`06-stats-${t}`); }
+  if (SHOTS && ["paper", "carbon", "midnight", "obsidian", "nightshift"].includes(t)) { await shot(`06-today-${t}`); await go("#stats"); await page.waitForTimeout(500); await shot(`06-stats-${t}`); }
 }
+// Auto: a light theme by day, a dark one by night, following the system appearance
+await page.evaluate(async () => {
+  const db = await new Promise((r) => { const q = indexedDB.open("workout-tracker"); q.onsuccess = () => r(q.result); });
+  const s = await new Promise((r) => { const q = db.transaction("kv").objectStore("kv").get("settings"); q.onsuccess = () => r(q.result); });
+  await new Promise((r) => { const tx = db.transaction("kv", "readwrite"); tx.objectStore("kv").put({ ...s, theme: "auto", themeDay: "paper", themeNight: "obsidian" }, "settings"); tx.oncomplete = r; });
+  db.close();
+});
+await page.emulateMedia({ colorScheme: "dark" });
+await page.goto(`${BASE}?auto=1#today`); await page.waitForTimeout(900);
+const autoDark = await page.evaluate(() => document.documentElement.dataset.theme);
+await page.emulateMedia({ colorScheme: "light" }); await page.waitForTimeout(400);
+const autoLight = await page.evaluate(() => document.documentElement.dataset.theme);
+ok(autoDark === "obsidian" && autoLight === "paper", `Auto follows the iPhone's appearance, live (dark → ${autoDark}, light → ${autoLight})`);
+await go("#settings");
+ok(/Follow the iPhone/i.test(await text()) && (await page.locator(".swatch").count()) === 14, "Settings offers 13 themes plus Auto");
 await page.setViewportSize({ width: 375, height: 812 });
 for (const h of ["#today", "#lift", "#run", "#stats", "#log", "#settings", "#lift/plans"]) { await go(h); ok(await noOverflow(), `${h} fits 375 px`); }
 

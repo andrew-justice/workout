@@ -1,6 +1,7 @@
 // settings.js — connections (Strava, Health), training numbers, strength setup, look & feel, data.
 import { el, toast, emit, timeAgo, fmtDay, pickFile, shareOrDownload, today, confirmSheet, fmtNum } from "../util.js";
-import { state, saveSettings, applyTheme, THEMES, activePlans, savePlans } from "../store.js";
+import { state, saveSettings, applyTheme, THEMES, DARK_THEMES, THEME_NAME, activePlans, savePlans } from "../store.js";
+import { refreshDerived } from "../derive.js";
 import { kv, sets as setsDB, exportAll, importAll, eraseAll, counts } from "../db.js";
 import * as strava from "../strava.js";
 import { resetPlanCache } from "../plans/run-plan.js";
@@ -20,7 +21,7 @@ function num(key, { decimal = false, min, max, step = 1 } = {}) {
       const v = parseFloat(e.target.value);
       if (!isFinite(v)) { e.target.value = state.settings[key]; return; }
       await saveSettings({ [key]: v });
-      if (ZONE_KEYS.has(key)) resetPlanCache();
+      if (ZONE_KEYS.has(key)) { resetPlanCache(); refreshDerived().then((n) => n && emit("data")); }
       saved();
     } });
 }
@@ -55,7 +56,7 @@ export async function render(root) {
   root.appendChild(await healthSection(root));
   root.appendChild(trainingSection());
   root.appendChild(strengthSection(root));
-  root.appendChild(feelSection());
+  root.appendChild(feelSection(root));
   root.appendChild(await dataSection(root));
   root.appendChild(await aboutSection());
 }
@@ -163,6 +164,8 @@ function shortcutGuide() {
     ["rhr", "Resting Heart Rate", 45], ["hrv", "Heart Rate Variability", 45],
     ["steps", "Steps", 45, true], ["energy", "Active Calories", 45, true, "the Health app calls it Active Energy"],
     ["weight", "Weight", 180, false, "skip without a scale"], ["bodyfat", "Body Fat Percentage", 180, false, "optional"], ["lean", "Lean Body Mass", 180, false, "optional"],
+    ["resp", "Respiratory Rate", 14, false, "optional: an early sign of getting sick"], ["wtemp", "Wrist Temperature", 14, false, "optional, if your list has it"],
+    ["hrr", "Cardio Recovery", 90, false, "optional, if your list has it"],
   ];
   const lines = ["WTH1"];
   for (const [k, t] of TYPES) {
@@ -224,19 +227,44 @@ function strengthSection(root) {
     el("div", { class: "grid2" },
       field("Weekly sets, low", num("muscleTargetLo", { min: 4, max: 30 })),
       field("Weekly sets, high", num("muscleTargetHi", { min: 6, max: 40 }))),
+    el("h4", {}, "Equipment"),
+    el("p", { class: "muted small" }, "Targets land on weights your gear can be set to (lb). At the top setting they switch to more reps, slower lowering or pauses."),
+    el("p", { class: "sub-label" }, "Dumbbells (lb)"),
+    el("div", { class: "grid3" },
+      field("From", num("equipDbMin", { decimal: true, min: 1, max: 200, step: 0.5 })),
+      field("To", num("equipDbMax", { decimal: true, min: 1, max: 300, step: 0.5 })),
+      field("Step", num("equipDbStep", { decimal: true, min: 0.5, max: 50, step: 0.5 }))),
+    el("p", { class: "sub-label" }, "Barbell and curl bar (lb)"),
+    el("div", { class: "grid3" },
+      field("From", num("equipBbMin", { decimal: true, min: 1, max: 200, step: 0.5 })),
+      field("To", num("equipBbMax", { decimal: true, min: 1, max: 600, step: 0.5 })),
+      field("Step", num("equipBbStep", { decimal: true, min: 0.5, max: 50, step: 0.5 }))),
+    field("Kettlebell settings", text("equipKb", { placeholder: "8, 12, 20, 25, 30, 35, 40", pattern: /^[\d.,\s]*$/ }), "Every weight it can be set to, separated by commas."),
     el("a", { class: "btn outline full", href: "#lift/plans" }, "Edit plans")));
 }
 
 // ── Look & feel ────────────────────────────────────────────────────
-function feelSection() {
-  const swatches = el("div", { class: "swatches", role: "radiogroup", "aria-label": "Theme" }, THEMES.map((t) =>
-    el("button", { class: `swatch ${state.settings.theme === t ? "on" : ""}`, "data-theme": t, role: "radio", "aria-checked": String(state.settings.theme === t), "aria-label": t,
-      onclick: async (e) => {
-        await saveSettings({ theme: t }); applyTheme(t);
-        try { localStorage.setItem("wt.theme", t); } catch { /* fine */ }
-        e.currentTarget.parentNode.querySelectorAll(".swatch").forEach((n) => { n.classList.toggle("on", n === e.currentTarget); n.setAttribute("aria-checked", String(n === e.currentTarget)); });
-      } }, el("span", { class: "sw-paper" }, el("span", { class: "sw-accent" })), el("span", { class: "sw-name" }, t))));
-  return section("Look & feel", el("div", { class: "card" }, swatches,
+function feelSection(root) {
+  const cur = state.settings.theme;
+  const name = (t) => (THEME_NAME[t] || t).replace(/^./, (c) => c.toUpperCase());
+  const pick = async (patch) => { await saveSettings(patch); applyTheme(); repaint(root); };
+  const swatch = (t) => el("button", { class: `swatch ${cur === t ? "on" : ""}`, "data-theme": t, role: "radio", "aria-checked": String(cur === t), "aria-label": name(t),
+    onclick: () => pick({ theme: t }) }, el("span", { class: "sw-paper" }, el("span", { class: "sw-accent" })), el("span", { class: "sw-name" }, name(t)));
+  const light = THEMES.filter((t) => !DARK_THEMES.has(t)), dark = THEMES.filter((t) => DARK_THEMES.has(t));
+  const autoBtn = el("button", { class: `swatch ${cur === "auto" ? "on" : ""}`, role: "radio", "aria-checked": String(cur === "auto"), "aria-label": "Auto: follow the iPhone's Dark Mode",
+    onclick: () => pick({ theme: "auto" }) },
+    el("span", { class: "sw-paper sw-auto" }, el("span", { class: "sw-half", "data-theme": state.settings.themeDay }), el("span", { class: "sw-half", "data-theme": state.settings.themeNight })),
+    el("span", { class: "sw-name" }, "Auto"));
+  const pair = cur === "auto" ? el("div", { class: "grid2" },
+    field("Day", el("select", { class: "select", onchange: (e) => pick({ themeDay: e.target.value }) }, light.map((t) => el("option", { value: t, selected: state.settings.themeDay === t }, name(t))))),
+    field("Night", el("select", { class: "select", onchange: (e) => pick({ themeNight: e.target.value }) }, dark.map((t) => el("option", { value: t, selected: state.settings.themeNight === t }, name(t)))))) : null;
+  return section("Look & feel", el("div", { class: "card" },
+    el("div", { class: "swatches", role: "radiogroup", "aria-label": "Theme" },
+      el("span", { class: "sw-group" }, "Light"), ...light.map(swatch),
+      el("span", { class: "sw-group" }, "Dark"), ...dark.map(swatch),
+      el("span", { class: "sw-group" }, "Follow the iPhone"), autoBtn),
+    pair,
+    cur === "auto" ? el("p", { class: "muted small" }, "Switches with the iPhone's Dark Mode (Settings → Display & Brightness → Automatic).") : null,
     el("div", { class: "toggle-row" }, onOff("voice", "Voice cues"), onOff("beeps", "Beeps"), onOff("haptic", "Haptics"))));
 }
 
@@ -278,7 +306,7 @@ async function dataSection(root) {
   sec.appendChild(el("div", { class: "card" },
     el("p", { class: "small" }, `Everything lives in this app: ${fmtNum(n.sets)} sets, ${fmtNum(n.activities)} activities and ${fmtNum(n.health)} Health days on this phone. Nothing needs exporting.`),
     el("h4", {}, "CSV backup"),
-    el("p", { class: "muted small" }, "Saves your lifts, activities, Health days, weigh-ins and plans as CSV files that open in Excel or Numbers. Keep a copy in OneDrive now and then."),
+    el("p", { class: "muted small" }, "Saves your lifts, activities, Health days, weigh-ins, measurements and plans as CSV files that open in Excel or Numbers. Keep a copy in OneDrive now and then. Progress photos export from the Body page."),
     el("p", { class: "small" }, meta ? `Last backup ${timeAgo(meta.at)} (${fmtNum(meta.sets)} sets).` : "No backup yet."),
     el("div", { class: "btn-row" },
       el("button", { class: "btn accent", onclick: async () => { await exportCsvBackup(); repaint(root); } }, "Export CSV backup"),

@@ -7,6 +7,9 @@ import { analyzeRun, isRun } from "../analytics.js";
 import { xyChart, downsample, segBar, chartCard } from "../charts.js";
 import { section, statTile, gradeChip, backLink, emptyState, icon } from "./common.js";
 import { plannedFor } from "./run.js";
+import { refreshDerived } from "../derive.js";
+import { activities as actDB } from "../db.js";
+import { ergSessions } from "../insights.js";
 
 export async function render(root, { id }) {
   const data = await loadAll();
@@ -24,6 +27,7 @@ export async function render(root, { id }) {
   const tiles = el("div", { class: "tiles three" });
   const paint = () => {
     clear(tiles);
+    const erg = ergSessions([act])[0];
     const p = paceFromSpeed(act.avgSpeed);
     const items = [
       act.distance ? ["Distance", `${mi(act.distance).toFixed(2)}`, "mi"] : null,
@@ -31,7 +35,12 @@ export async function render(root, { id }) {
       run && p ? ["Pace", pace(p), "/mi"] : null,
       act.avgHr ? ["Avg HR", String(Math.round(act.avgHr)), act.maxHr ? `max ${Math.round(act.maxHr)}` : "bpm"] : null,
       act.elev ? ["Climb", fmtNum(ft(act.elev)), "ft"] : null,
-      run && act.cadence ? ["Cadence", String(Math.round(act.cadence * 2)), "spm"] : null,
+      run && (act.drv?.cad || act.cadence) ? ["Cadence", String(act.drv?.cad || Math.round(act.cadence * 2)), "spm"] : null,
+      run && act.drv?.ef ? ["Efficiency", act.drv.ef.toFixed(2), "m per beat"] : null,
+      run && act.drv?.hrr ? ["HR recovery", `−${act.drv.hrr.hrr}`, "bpm in 60 s"] : null,
+      erg?.watts ? ["Power", String(Math.round(erg.watts)), "W avg"] : null,
+      erg?.split ? ["Split", fmtDur(erg.split), erg.splitLabel] : null,
+      act.drv?.load ? ["Load", String(Math.round(act.drv.load)), "TRIMP"] : null,
       act.calories ? ["Energy", fmtNum(act.calories), "kcal"] : null,
       act.suffer ? ["Effort", String(act.suffer), "relative"] : null,
     ].filter(Boolean);
@@ -52,6 +61,8 @@ export async function render(root, { id }) {
   try {
     if (connected && !act.detailAt) { act = await fetchDetail(act.id); paint(); }
     st = await getStreams(act.id, { fetchIfMissing: connected });
+    // A stream that just arrived sharpens the load, efficiency and recovery numbers.
+    if (st && !act.drv?.stream) { await refreshDerived({ ids: [act.id], force: true }); act = (await actDB.get(act.id)) || act; paint(); }
   } catch (e) { toast(e.message || "Couldn't load the run's detail", 4000); }
   if (!run) { verdict.remove(); renderCharts(detailHost, act, st, null); return; }
 
@@ -59,6 +70,7 @@ export async function render(root, { id }) {
   const v = analyzeRun(act, st, planned, s);
   clear(verdict).appendChild(el("div", { class: "verdict-head" }, gradeChip(v.grade),
     el("div", {}, el("div", { class: "card-title" }, v.title), planned ? el("div", { class: "muted small" }, `Prescribed: ${planned.title}`) : el("div", { class: "muted small" }, "Not a planned run"))));
+  if (act.drv?.hrr) v.lines.push(`Heart rate dropped ${act.drv.hrr.hrr} bpm in the minute after each hard rep (median of ${act.drv.hrr.n}). Bigger drops mean fitter.`);
   if (v.lines.length) verdict.appendChild(el("ul", { class: "verdict-lines" }, v.lines.map((l) => el("li", {}, l))));
   if (!st) verdict.appendChild(el("p", { class: "muted small" }, connected ? "No heart-rate stream for this one, so the grade uses average HR." : "Connect Strava for the full breakdown."));
   renderCharts(detailHost, act, st, v);

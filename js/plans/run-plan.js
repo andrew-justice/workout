@@ -314,11 +314,30 @@ export function weekFor(iso) {
 }
 export function phaseFor(iso) { return PHASES.find((ph) => iso >= ph.start && iso <= ph.end) || null; }
 
-/** Prescribed sessions for a local date (each gets a stable id "date#i"). */
-export function sessionsFor(iso) {
+/** The plan as written for a local date (each session gets a stable id "date#i"). */
+function baseSessions(iso) {
   const w = weekFor(iso);
   if (!w) return [];
   return (w.days[weekday(iso)] || []).map((s, i) => ({ ...s, id: `${iso}#${i}`, date: iso, week: w.n, down: w.down }));
+}
+
+/**
+ * Prescribed sessions for a local date, after any moves (state.planMoves: {id: {to}}, same week only).
+ * A moved run takes the place of that day's easy run; it never stacks on top of it.
+ */
+export function sessionsFor(iso) {
+  const moves = state.planMoves || {};
+  const own = baseSessions(iso).filter((s) => !moves[s.id]);
+  const incoming = [];
+  for (const [id, mv] of Object.entries(moves)) {
+    if (mv?.to !== iso) continue;
+    const [from, i] = id.split("#");
+    const orig = baseSessions(from)[+i];
+    if (orig && weekStart(from) === weekStart(iso)) incoming.push({ ...orig, id, date: iso, movedFrom: from });
+  }
+  if (!incoming.length) return own;
+  const runIn = incoming.some((s) => s.kind === "run" || s.kind === "race");
+  return [...own.filter((s) => !(runIn && s.kind === "run" && !s.key)), ...incoming];
 }
 export function planStatus(iso) {
   if (iso < PLAN.start) return { state: "before", daysToStart: daysBetween(iso, PLAN.start) };

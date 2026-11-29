@@ -30,6 +30,14 @@ function showTip(evt, rows) {
   t.style.top = `${Math.max(8, y - h - 14)}px`;
 }
 
+/** The same tap/hover tooltip on any node (rows: () => [{value, label}]). */
+export function attachTip(node, rows) {
+  node.setAttribute("data-tip", "1");
+  const show = (e) => showTip(e.type === "focus" ? rectEvt(node) : e, rows());
+  node.addEventListener("pointerdown", show);
+  node.addEventListener("focus", show);
+}
+
 const W = (host) => Math.max(260, Math.min(640, host.clientWidth || 320));
 
 function niceMax(v) {
@@ -118,7 +126,7 @@ export function columnChart({ data, fmt = (v) => String(v), height = 150, target
 function rectEvt(node) { const r = node.getBoundingClientRect(); return { clientX: r.left + r.width / 2, clientY: r.top + 10 }; }
 
 // ── line chart (dates on x) ───────────────────────────────────────
-export function lineChart({ series, height = 150, fmt = (v) => String(v), band = null, ref = null, yPad = 0.08, legend = series.length > 1 }) {
+export function lineChart({ series, height = 150, fmt = (v) => String(v), band = null, ref = null, yPad = 0.08, legend = series.length > 1, domain = null, minSpan = 0 }) {
   const host = el("div", { class: "chart" });
   requestAnimationFrame(() => draw());
   function draw() {
@@ -129,8 +137,10 @@ export function lineChart({ series, height = 150, fmt = (v) => String(v), band =
     const xs = pts.map((p) => parseDate(p.x).getTime());
     let x0 = Math.min(...xs), x1 = Math.max(...xs); if (x0 === x1) { x0 -= 86400000; x1 += 86400000; }
     const ys = pts.map((p) => p.y).concat(band ? [band.lo, band.hi] : [], ref ? [ref.y] : []);
-    const lo = Math.min(...ys), hi = Math.max(...ys), pad = (hi - lo || 1) * yPad;
-    const [y0, y1] = niceRange(lo - pad, hi + pad);
+    let lo = Math.min(...ys), hi = Math.max(...ys);
+    if (minSpan && hi - lo < minSpan) { const c = (hi + lo) / 2; lo = c - minSpan / 2; hi = c + minSpan / 2; }
+    const pad = (hi - lo || 1) * yPad;
+    const [y0, y1] = domain || niceRange(lo - pad, hi + pad);
     const X = (iso) => m.l + ((parseDate(iso).getTime() - x0) / (x1 - x0)) * iw;
     const Y = (v) => m.t + ih - ((v - y0) / (y1 - y0)) * ih;
     const root = svg("svg", { viewBox: `0 0 ${width} ${height}`, width: "100%", height, role: "img", "aria-label": "Line chart" });

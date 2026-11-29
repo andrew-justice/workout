@@ -3,6 +3,7 @@ import { addDays, weekStart, weekday, localDate, daysBetween, median, mean, sd, 
 import { canon, classify, isWarmup, GROUPS } from "./library.js";
 import { RUN_SPORTS } from "./strava.js";
 import { parseRepRange } from "./plans/lift-plans.js";
+import { nextUp, nextDown, snap, EQUIP_LABEL } from "./equipment.js";
 
 // ════════════════════════════ strength ════════════════════════════
 export function e1rm(weight, reps) {
@@ -88,8 +89,12 @@ export function prKind(bests, name, weight, reps) {
   return null;
 }
 
-/** Double progression: what to do next time for a plan item, given history. */
-export function nextTarget(item, history, inc = 5) {
+/**
+ * Double progression: what to do next time for a plan item, given history.
+ * opts.equip ("db" | "bb" | "kb") keeps every weight on a setting the gear has, and turns "add weight"
+ * into a rep/tempo target once the gear tops out; opts.deload asks for a ~10% lighter reset week.
+ */
+export function nextTarget(item, history, inc = 5, { equip = null, deload = false } = {}) {
   const range = parseRepRange(item.targetReps);
   const last = history.at(-1);
   const planned = item.targetWeight;
@@ -101,6 +106,14 @@ export function nextTarget(item, history, inc = 5) {
   }
   const weights = working.map((s) => +s.weight || 0);
   const w = median(weights) || 0;
+  const up = (x) => (equip ? nextUp(x, equip) : x + inc);
+  const down = (x) => (equip ? nextDown(x, equip) ?? x : Math.max(0, x - inc));
+  const rangeTxt = `${range.lo}–${range.hi}`;
+  if (deload && w > 0) {
+    let dw = equip ? snap(w * 0.9, equip) : Math.round((w * 0.9) / inc) * inc;
+    if (!(dw < w)) dw = down(w);
+    return { text: `Reset week: ${dw} × ${rangeTxt}, about 10% lighter. Stalled lifts move again after a lighter week — build back from here`, weight: dw, deload: true };
+  }
   const atW = working.filter((s) => (+s.weight || 0) >= w);
   const allTop = atW.length >= Math.min(working.length, parseInt(item.targetSets, 10) || working.length) && atW.every((s) => +s.reps >= range.hi);
   const anyLow = working.some((s) => +s.reps < range.lo);
@@ -108,12 +121,13 @@ export function nextTarget(item, history, inc = 5) {
   const hardest = rpes.length ? Math.max(...rpes) : null;
   const repsTxt = working.map((s) => s.reps).join("/");
   if (allTop && (hardest == null || hardest <= 9.5)) {
-    const nw = w ? w + inc : w;
-    const jump = w ? inc / w : 0;
+    const nw = w ? up(w) : w;
+    if (w && nw == null) return { text: `Top of the range at ${w}, the most your ${EQUIP_LABEL[equip]} go. Keep ${w}: push past ${range.hi} reps, lower over 3–4 s, or pause a second in the stretch`, weight: w, cap: true };
+    const jump = w ? (nw - w) / w : 0;
     if (jump >= 0.2 && range.hi < 20) return { text: `Hit ${range.hi}s at ${w} (${repsTxt}). Go to ${nw} × ${range.lo}+, or stay and push to ${range.hi + 3}`, weight: nw, up: true };
-    return { text: `Hit the top of the range at ${w} (${repsTxt}). Go up to ${nw} × ${range.lo}–${range.hi}`, weight: nw, up: true };
+    return { text: `Hit the top of the range at ${w} (${repsTxt}). Go up to ${nw} × ${rangeTxt}`, weight: nw, up: true };
   }
-  if (anyLow && hardest != null && hardest >= 9.5) return { text: `Below ${range.lo} at RPE ${hardest} (${repsTxt}). Drop to ${Math.max(0, w - inc)} and own the range`, weight: Math.max(0, w - inc) };
+  if (anyLow && hardest != null && hardest >= 9.5) return { text: `Below ${range.lo} at RPE ${hardest} (${repsTxt}). Drop to ${down(w)} and own the range`, weight: down(w) };
   return { text: `Stay at ${w}: beat ${repsTxt} — add a rep where you can`, weight: w };
 }
 
@@ -349,7 +363,7 @@ export function readiness(days, acts, date, settings) {
     for (let d = from; d <= to; d = addDays(d, 1)) { const r = byDate.get(d); if (r?.[key] != null) out.push(r[key]); }
     return out;
   };
-  const res = { level: "unknown", reasons: [], advice: "", rhr: null, hrv: null, sleep: null };
+  const res = { level: "unknown", reasons: [], advice: "", rhr: null, hrv: null, sleep: null, illness: [] };
   // Resting HR: baseline = median of days −33…−4
   const rhrBase = median(window("rhr", addDays(date, -33), addDays(date, -4)));
   const recentRhr = [0, 1, 2].map((i) => byDate.get(addDays(date, -i))?.rhr ?? null);
@@ -376,6 +390,15 @@ export function readiness(days, acts, date, settings) {
   if (hrvLow) flags.push({ w: 1, t: `HRV ${Math.round(hrvNow)} ms is ${Math.abs(res.hrv.pct)}% under your ${Math.round(hrvBase)} ms baseline.` });
   if (sleepShort) flags.push({ w: 1, t: lastNight != null && lastNight < 360 ? `Only ${Math.floor(lastNight / 60)}h ${lastNight % 60}m of sleep last night.` : "Short sleep three nights running." });
   if (hard.length) flags.push({ w: 0.5, t: `Hard effort ${daysBetween(hard[0].date, date) === 1 ? "yesterday" : "2 days ago"} (${hard[0].name}).` });
+  // Early signs of getting sick: breathing rate in sleep and wrist temperature above their own baselines.
+  const rrNow = byDate.get(date)?.resp ?? null, rrBase = window("resp", addDays(date, -30), addDays(date, -3));
+  if (rrNow != null && rrBase.length >= 5 && rrNow >= median(rrBase) + 1.5) res.illness.push(`Breathing rate in sleep ${round(rrNow, 1)}/min, above your ${round(median(rrBase), 1)} baseline.`);
+  const wtNow = byDate.get(date)?.wtemp ?? null, wtBase = window("wtemp", addDays(date, -30), addDays(date, -3));
+  if (wtNow != null && wtBase.length >= 5) {
+    const dev = wtNow - median(wtBase), devF = wtNow > 50 ? dev : dev * 1.8;
+    if (devF >= 0.9) res.illness.push(`Wrist temperature ${round(devF, 1)} °F above your baseline.`);
+  }
+  for (const t of res.illness) flags.push({ w: 1, t });
   res.reasons = flags.map((f) => f.t);
   const score = sum(flags.map((f) => f.w));
   if (!res.rhr && !res.hrv && !res.sleep) { res.level = "unknown"; res.advice = "Paste your Health data to see readiness."; return res; }
