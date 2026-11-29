@@ -58,10 +58,10 @@ A home-screen web app can't read HealthKit, so a Shortcut gathers the numbers an
    | Heart Rate Variability | 45 days | — | |
    | Steps | 45 days | Day | |
    | Active Calories | 45 days | Day | the Health app calls it Active Energy |
-   | Sleep | 21 days | — | not “Sleep Analysis” |
    | Weight | 180 days | — | skip without a scale |
    | Body Fat Percentage | 180 days | — | optional |
    | Lean Body Mass | 180 days | — | optional |
+   | Sleep | 21 days | — | not “Sleep Analysis” |
 
    **VO₂ max isn't in Shortcuts' list.** Add it by hand instead: Settings → Apple Health → **VO₂ max** (copy the number from the Health app's *Cardio Fitness* page every week or two).
 4. Add one **Text** action containing the lines below. Type the `#` lines yourself. Each `⟨…⟩` is a variable: put the cursor there → **Select Variable** → tap that type's Find action → tap the new chip → choose the property (Start Date, End Date, Value, Unit). On every date chip choose *Date Format* → **ISO 8601** and turn its time on. Renaming each chip to its type (tap it → *Rename*) makes the list easy to check. Leave out the lines for any type you skipped.
