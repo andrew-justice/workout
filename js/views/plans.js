@@ -1,15 +1,13 @@
-// plans.js — plan editor. Plans live in kv "planEdits"; a plan set to null is a
-// deletion the workbook picks up on the next archive.
-import { el, toast, debounce, shareOrDownload, today, confirmSheet, sheet, emit } from "../util.js";
+// plans.js — plan editor. Plans live in kv "planEdits" (a plan set to null = deleted);
+// they're in the CSV backup.
+import { el, toast, debounce, confirmSheet, sheet, emit } from "../util.js";
 import { state, activePlans, savePlans, saveSettings } from "../store.js";
-import { kv } from "../db.js";
 import { libraryList } from "../library.js";
 import { BUILT_IN_PLANS } from "../plans/lift-plans.js";
 import { pageHead, autocomplete, icon, backLink } from "./common.js";
 
 let current = null;
-const markDirty = async () => { await kv.set("plansDirty", true); };
-const save = debounce(async () => { await savePlans(); await markDirty(); emit("data"); }, 500);
+const save = debounce(async () => { await savePlans(); emit("data"); }, 500);
 
 export async function render(root) {
   const plans = activePlans();
@@ -32,7 +30,7 @@ export async function render(root) {
       if (state.planEdits[nn]) { toast("A plan with that name exists"); nameIn.value = current; return; }
       state.planEdits[nn] = plan; state.planEdits[current] = null;
       if (state.settings.liftPlan === current) await saveSettings({ liftPlan: nn });
-      current = nn; await savePlans(); await markDirty(); repaint(root);
+      current = nn; await savePlans(); repaint(root);
     } });
   root.appendChild(nameIn);
 
@@ -40,14 +38,13 @@ export async function render(root) {
   root.appendChild(el("button", { class: "btn dashed full", onclick: () => addDay(root, plan) }, icon("plus"), "Add day"));
 
   root.appendChild(el("div", { class: "stack" },
-    el("button", { class: "btn outline full", onclick: exportPlans }, "Export plans → workbook"),
     BUILT_IN_PLANS[current] ? el("button", { class: "btn ghost full", onclick: async () => {
       if (!(await confirmSheet("Reset plan?", `Put "${current}" back to the built-in version. Your edits to it are lost.`, "Reset"))) return;
-      state.planEdits[current] = structuredClone(BUILT_IN_PLANS[current]); await savePlans(); await markDirty(); repaint(root);
+      state.planEdits[current] = structuredClone(BUILT_IN_PLANS[current]); await savePlans(); repaint(root);
     } }, "Reset to built-in") : null,
     el("button", { class: "btn ghost danger full", onclick: async () => {
       if (!(await confirmSheet("Delete plan?", `Delete "${current}"? Logged workouts are kept.`, "Delete", "danger"))) return;
-      state.planEdits[current] = null; current = null; await savePlans(); await markDirty(); repaint(root);
+      state.planEdits[current] = null; current = null; await savePlans(); repaint(root);
     } }, "Delete this plan")));
 }
 
@@ -119,15 +116,9 @@ function newPlan(root) {
   sheet("New plan", input, { actions: [{ label: "Cancel", kind: "ghost" }, { label: "Create", kind: "accent", onClick: async () => {
     const n = input.value.trim(); if (!n || state.planEdits?.[n]) { toast("Pick a new plan name"); return true; }
     state.planEdits = state.planEdits || {};
-    state.planEdits[n] = { "Day 1": [] }; current = n; await savePlans(); await markDirty(); repaint(root);
+    state.planEdits[n] = { "Day 1": [] }; current = n; await savePlans(); repaint(root);
   } }] });
   setTimeout(() => input.focus(), 50);
-}
-
-export async function exportPlans() {
-  const payload = { version: "1.0", exported: new Date().toISOString(), plans: state.planEdits || {} };
-  const r = await shareOrDownload(JSON.stringify(payload, null, 2), `pwa_plans_${today()}.json`);
-  if (r !== "cancelled") { await kv.set("plansDirty", false); toast("Save it to OneDrive → pwa_inbox, then run Sync"); }
 }
 
 /** Import a pwa_plans_*.json (add/replace plans; null deletes). */

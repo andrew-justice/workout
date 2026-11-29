@@ -1,11 +1,12 @@
 // stats.js — the dashboard: running, recovery, strength, body, calendar, PRs.
-import { el, today, addDays, weekStart, fmtShort, pace, mi, fmtNum, round, mean, median, groupBy } from "../util.js";
+import { el, today, addDays, weekStart, fmtShort, pace, mi, fmtNum, round, mean, median, groupBy, compact } from "../util.js";
 import { state, activePlans } from "../store.js";
 import { loadAll } from "../data.js";
-import { weekly, isRun, muscleSets, workingSets, exerciseHistory, computeBests, liftSessions } from "../analytics.js";
+import { weekly, isRun, muscleSets, workingSets, exerciseHistory, liftSessions, liftTotals, liftInsights, exerciseTable, trendSummary, e1rm } from "../analytics.js";
+import { weekFor, phaseFor } from "../plans/run-plan.js";
 import { FOCUS_GROUPS, GROUP_LABEL, isWarmup, canon } from "../library.js";
 import { columnChart, lineChart, hbars, sparkline, heatCalendar, chartCard } from "../charts.js";
-import { pageHead, section, emptyState } from "./common.js";
+import { pageHead, section, emptyState, icon } from "./common.js";
 
 const PERIODS = { "4W": 4, "12W": 12, "6M": 26, "1Y": 52 };
 let period = (() => { try { return localStorage.getItem("wt.statsPeriod") || "12W"; } catch { return "12W"; } })();
@@ -25,12 +26,16 @@ export async function render(root) {
       root.innerHTML = ""; render(root);
     } }, k))));
 
+  root.appendChild(el("div", { class: "chips-row jump" }, [["running", "Running"], ["recovery", "Recovery"], ["strength", "Strength"], ["body", "Body"], ["records", "Records"]].map(([id, label]) =>
+    el("button", { class: "chip small", onclick: () => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }) }, label))));
+
   const rows = weekly(data.acts, data.sets, nW, d);
   const inRange = (iso) => iso >= from && iso <= d;
 
   // ── Running ──────────────────────────────────────────────────────
   const runs = data.acts.filter((a) => isRun(a) && inRange(a.date));
   const run = section("Running");
+  run.id = "running";
   if (!runs.length) run.appendChild(emptyState(data.strava?.refreshToken ? "No runs in this period." : "Connect Strava in Settings to see your running."));
   else {
     const tot = { min: rows.reduce((a, r) => a + r.runMin, 0), mi: rows.reduce((a, r) => a + r.miles, 0), runs: rows.reduce((a, r) => a + r.runs, 0) };
@@ -61,6 +66,7 @@ export async function render(root) {
   // ── Recovery ─────────────────────────────────────────────────────
   const days = data.days.filter((x) => inRange(x.date));
   const rec = section("Recovery");
+  rec.id = "recovery";
   const series = (key) => days.filter((x) => x[key] != null).map((x) => ({ x: x.date, y: x[key] }));
   const rhr = series("rhr"), hrv = series("hrv"), vo2 = series("vo2");
   if (!rhr.length && !hrv.length && !days.some((x) => x.sleepMin)) rec.appendChild(emptyState("Paste your Health data (Today → Paste Health) to see resting HR, HRV, sleep and VO₂ max."));
@@ -99,14 +105,42 @@ export async function render(root) {
 
   // ── Strength ─────────────────────────────────────────────────────
   const str = section("Strength");
+  str.id = "strength";
   const ws = workingSets(data.sets).filter((x) => inRange(x.date));
   if (!ws.length) str.appendChild(emptyState("No lifts logged in this period."));
   else {
+    const tot = liftTotals(data.sets, from, d);
+    str.appendChild(el("div", { class: "tiles four" },
+      tile("Sessions", String(tot.sessions), `${round(tot.sessions / nW, 1)} / week`),
+      tile("Sets", fmtNum(tot.sets), tot.sessions ? `${Math.round(tot.sets / tot.sessions)} / session` : ""),
+      tile("Volume", compact(tot.volume), tot.sessions ? `${compact(tot.volume / tot.sessions)} / session` : "lb"),
+      tile("Reps", compact(tot.reps), "total")));
+    const wk = weekStart(d);
+    const tw = liftTotals(data.sets, wk, d), lw = liftTotals(data.sets, addDays(wk, -7), addDays(wk, -1));
+    str.appendChild(el("div", { class: "card table-wrap compact" }, el("table", { class: "data-table" },
+      el("thead", {}, el("tr", {}, ["", "Sessions", "Sets", "Volume (lb)"].map((h) => el("th", {}, h)))),
+      el("tbody", {},
+        el("tr", {}, el("td", {}, "This week so far"), el("td", { class: "mono" }, String(tw.sessions)), el("td", { class: "mono" }, String(tw.sets)), el("td", { class: "mono" }, fmtNum(tw.volume))),
+        el("tr", {}, el("td", {}, "Last week"), el("td", { class: "mono" }, String(lw.sessions)), el("td", { class: "mono" }, String(lw.sets)), el("td", { class: "mono" }, fmtNum(lw.volume)))))));
+
+    // Four weeks against the four before; a volume drop is expected in down weeks and the race block.
+    const ph = phaseFor(d)?.key;
+    const light = weekFor(d)?.down || weekFor(addDays(d, -7))?.down || ph === "P4" || ph === "P5";
+    const ins = liftInsights(data.sets, d).filter((n) => !(n.tag === "Volume" && n.kind === "info" && light));
+    if (ins.length) str.appendChild(chartCard("Lift check-in", "Each lift's best estimated 1RM, last 4 weeks vs the 4 before.",
+      el("div", { class: "notes" }, ins.map((n) => el(n.key ? "a" : "div", { class: `note note-${n.kind}`, ...(n.key ? { href: `#stats/ex/${encodeURIComponent(n.key)}` } : {}) },
+        icon(n.kind === "warn" ? "alert" : n.kind === "up" ? "check" : "info"),
+        el("div", {}, el("span", { class: "note-tag" }, n.tag), el("span", {}, n.text)))))));
+
     const perWeek = rows.map((r) => ({ week: r.week, m: muscleSets(data.sets, r.week, addDays(r.week, 6)) }));
     const upper = (m) => FOCUS_GROUPS.reduce((a, g) => a + m[g], 0);
     str.appendChild(chartCard("Upper-body hard sets per week", "Chest, back, shoulders and arms; a secondary muscle counts half.",
       columnChart({ data: perWeek.map((w) => ({ label: md(w.week), value: round(upper(w.m), 1), tip: `Week of ${fmtShort(w.week)}` })), partialLast: true, fmt: (v) => fmtNum(v, v % 1 ? 1 : 0) }),
       { cols: ["Week", ...FOCUS_GROUPS.map((g) => GROUP_LABEL[g])], rows: perWeek.map((w) => [md(w.week), ...FOCUS_GROUPS.map((g) => round(w.m[g], 1))]) }));
+    const vols = rows.map((r) => ({ label: md(r.week), value: liftTotals(data.sets, r.week, addDays(r.week, 6)).volume, tip: `Week of ${fmtShort(r.week)}` }));
+    str.appendChild(chartCard("Volume per week", "Weight × reps across every working set, in lb.",
+      columnChart({ data: vols, partialLast: true, fmt: (v, tick) => (tick ? (v >= 1000 ? `${round(v / 1000, v % 1000 ? 1 : 0)}K` : String(Math.round(v))) : fmtNum(v)) }),
+      { cols: ["Week", "Volume (lb)"], rows: vols.map((v) => [v.label, fmtNum(v.value)]) }));
     // Completed weeks, counted from the first week with lifting in the period.
     const firstLift = perWeek.findIndex((w) => upper(w.m) > 0);
     const done = perWeek.slice(Math.max(0, firstLift), -1);
@@ -116,15 +150,30 @@ export async function render(root) {
       hbars({ rows: FOCUS_GROUPS.map((g) => ({ label: GROUP_LABEL[g], value: round(avg[g], 1) })), band: { lo: s.muscleTargetLo, hi: s.muscleTargetHi }, max: Math.max(24, s.muscleTargetHi + 4), fmt: (v) => fmtNum(v, 1) }),
       { cols: ["Muscle", "Sets / week"], rows: FOCUS_GROUPS.map((g) => [GROUP_LABEL[g], round(avg[g], 1)]) }));
     str.appendChild(keyLifts(data, from));
+    const sess = liftSessions(ws).slice(0, 8);
+    str.appendChild(chartCard("Recent sessions", "Tap a date for the whole day.", el("div", { class: "table-wrap" }, el("table", { class: "data-table" },
+      el("thead", {}, el("tr", {}, ["Date", "Workout", "Sets", "Volume", "Top e1RM"].map((h) => el("th", {}, h)))),
+      el("tbody", {}, sess.map((x) => el("tr", {},
+        el("td", {}, el("a", { href: `#log/day/${x.date}` }, md(x.date))),
+        el("td", { class: "wrap" }, x.name),
+        el("td", { class: "mono" }, String(x.sets.length)),
+        el("td", { class: "mono" }, compact(x.volume)),
+        el("td", { class: "mono" }, (() => { const top = Math.max(0, ...x.sets.map((y) => e1rm(y.weight, y.reps))); return top ? String(Math.round(top)) : "—"; })()))))))));
   }
   root.appendChild(str);
 
   // ── Body ─────────────────────────────────────────────────────────
   const body = section("Body");
+  body.id = "body";
   const wMap = new Map();
   for (const e of data.bodyWeights || []) if (e.weight && inRange(e.date)) wMap.set(e.date, +e.weight);
   for (const x of days) if (x.weight != null) wMap.set(x.date, x.weight);
   const wPts = [...wMap.entries()].sort().map(([x, y]) => ({ x, y }));
+  const wSum = trendSummary(wPts, d);
+  if (wSum) body.appendChild(el("div", { class: "tiles three" },
+    tile("Latest", fmtNum(wSum.last.y, 1), `lb · ${md(wSum.last.x)}`),
+    tile("30 days", wSum.change30 == null ? "—" : `${wSum.change30 > 0 ? "+" : wSum.change30 < 0 ? "−" : ""}${fmtNum(Math.abs(wSum.change30), 1)}`, wSum.change30 == null ? "not enough data" : "lb change"),
+    tile("Average", fmtNum(wSum.avg, 1), `lb · ${wSum.n} weigh-ins`)));
   if (wPts.length >= 2) body.appendChild(chartCard("Body weight", "From Apple Health (smart scale) and anything you log in Settings.",
     lineChart({ series: [{ name: "Weight", points: wPts }], fmt: (v) => fmtNum(v, 1) }),
     { cols: ["Date", "lb"], rows: wPts.slice().reverse().map((p) => [md(p.x), round(p.y, 1)]) }));
@@ -133,31 +182,52 @@ export async function render(root) {
     { cols: ["Date", "%"], rows: bf.slice().reverse().map((p) => [md(p.x), p.y]) }));
   if (lean.length >= 2) body.appendChild(chartCard("Lean body mass", "The number that should climb while you build.", lineChart({ series: [{ name: "Lean mass", points: lean }], fmt: (v) => fmtNum(v, 1) }),
     { cols: ["Date", "lb"], rows: lean.slice().reverse().map((p) => [md(p.x), p.y]) }));
-  if (!body.querySelector(".chart-card")) body.appendChild(emptyState("Weigh-ins from Apple Health (or Settings → Body weight) chart here."));
+  if (!body.querySelector(".chart-card") && !wSum) body.appendChild(emptyState("Weigh-ins from Apple Health (or Settings → Body weight) chart here."));
   root.appendChild(body);
 
   // ── Calendar ─────────────────────────────────────────────────────
   const minutes = new Map();
   for (const a of data.acts) if (inRange(a.date)) minutes.set(a.date, (minutes.get(a.date) || 0) + a.moving / 60);
   const liftActDays = new Set(data.acts.filter((a) => a.sport === "WeightTraining").map((a) => a.date));
-  for (const [date, arr] of groupBy(workingSets(data.sets).filter((x) => inRange(x.date) && x.loggedAt && !x.fromSnapshot), (x) => x.date)) {
+  for (const [date, arr] of groupBy(workingSets(data.sets).filter((x) => inRange(x.date) && x.loggedAt && !x.fromSnapshot && !x.restored), (x) => x.date)) {
     if (liftActDays.has(date)) continue;
     const t = arr.map((x) => x.loggedAt);
     minutes.set(date, (minutes.get(date) || 0) + Math.min(120, (Math.max(...t) - Math.min(...t)) / 60000 + 5));
   }
   const weeksShown = Math.min(nW, 26);
-  root.appendChild(section("Training calendar", el("div", { class: "card" },
+  const cal = section("Training calendar", el("div", { class: "card" },
     el("p", { class: "muted small" }, "Minutes of training per day — runs, walks, ergs, lifts."),
-    heatCalendar({ days: minutes, weeks: weeksShown, end: d }))));
+    heatCalendar({ days: minutes, weeks: weeksShown, end: d })));
+  cal.id = "calendar";
+  root.appendChild(cal);
 
-  // ── PRs ──────────────────────────────────────────────────────────
+  // ── Records ──────────────────────────────────────────────────────
+  const recs = section("Records");
+  recs.id = "records";
+  const table = exerciseTable(data.sets);
+  for (const pr of state.snapshot?.allTimePRs || []) { // older bests kept in the workbook
+    const k = canon(pr.exercise), row = table.find((r) => r.key === k);
+    if (row && +pr.e1rm > row.bestE1rm + 0.05) { row.bestE1rm = +pr.e1rm; row.bestSet = { weight: +pr.weight || 0, reps: +pr.reps || 0, date: pr.date || "" }; }
+    else if (!row && +pr.e1rm > 0) table.push({ key: k, name: pr.exercise, bestE1rm: +pr.e1rm, bestSet: { weight: +pr.weight || 0, reps: +pr.reps || 0, date: pr.date || "" }, heaviest: +pr.weight || 0, sets: 0, volume: 0, last: pr.date || "" });
+  }
+  table.sort((a, b) => b.bestE1rm - a.bestE1rm);
+  const top = table.filter((r) => r.bestE1rm > 0).slice(0, 15);
+  if (top.length) recs.appendChild(chartCard("Best lifts, all time", "Ranked by estimated 1RM (Epley, sets of 12 reps or fewer). Tap a lift for its history.",
+    el("div", { class: "table-wrap" }, el("table", { class: "data-table" },
+      el("thead", {}, el("tr", {}, ["Lift", "Best set", "e1RM", "Sets", "Last"].map((h) => el("th", {}, h)))),
+      el("tbody", {}, top.map((r) => el("tr", {},
+        el("td", { class: "wrap" }, el("a", { href: `#stats/ex/${encodeURIComponent(r.key)}` }, r.name)),
+        el("td", { class: "mono" }, r.bestSet ? `${fmtNum(r.bestSet.weight)}×${r.bestSet.reps}` : "—"),
+        el("td", { class: "mono" }, String(Math.round(r.bestE1rm))),
+        el("td", { class: "mono" }, r.sets ? fmtNum(r.sets) : "—"),
+        el("td", { class: "mono" }, r.last ? md(r.last) : "—"))))))));
   const prs = ws.filter((x) => x.pr).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 10);
-  const bests = [...computeBests(data.sets, state.snapshot).entries()].filter(([, b]) => b.e1rm > 0).sort((a, b) => b[1].e1rm - a[1].e1rm).slice(0, 10);
-  root.appendChild(section("Personal records",
-    prs.length ? el("div", { class: "list card" }, prs.map((p) => el("div", { class: "list-row" },
-      el("span", { class: "grow" }, el("strong", {}, p.exercise), el("span", { class: "muted small block" }, `${md(p.date)} · ${p.weight} × ${p.reps}${p.prKind === "reps" ? " · rep PR" : ""}`))))) : el("p", { class: "muted small" }, "No PRs in this period yet."),
-    bests.length ? chartCard("Best estimated 1RM, all time", "Epley, from sets of 12 reps or fewer.", el("div", { class: "list" }, bests.map(([name, b]) =>
-      el("div", { class: "list-row" }, el("span", { class: "grow" }, prettyName(name, data.sets)), el("span", { class: "mono" }, `${Math.round(b.e1rm)} lb`))))) : null));
+  recs.appendChild(prs.length ? chartCard(`PRs in this period · ${prs.length}`, "", el("div", { class: "list" }, prs.map((p) =>
+    el("a", { class: "list-row", href: `#stats/ex/${encodeURIComponent(canon(p.exercise))}` },
+      el("span", { class: "grow" }, el("strong", {}, p.exercise), el("span", { class: "muted small block" }, `${md(p.date)} · ${p.weight} × ${p.reps}${p.prKind === "reps" ? " · rep PR" : ""}`)), icon("chev")))))
+    : el("p", { class: "muted small" }, "No PRs in this period yet."));
+  if (!top.length && !prs.length) recs.appendChild(emptyState("Records show up once you've logged a few sessions."));
+  root.appendChild(recs);
   root.appendChild(el("p", { class: "muted small center" }, `Sessions in period: ${liftSessions(ws).length} lifts · ${runs.length} runs`));
 }
 
@@ -186,8 +256,8 @@ function keyLifts(data, from) {
     rows.push({ name: prettyName(key, data.sets), hist, last, delta: last - first });
   }
   if (!rows.length) return el("p", { class: "muted small" }, "Log a few sessions to see lift trends.");
-  return chartCard("Lift trends", "Estimated 1RM per session (Epley). Change is first → latest in this period.",
-    el("div", { class: "lift-trends" }, rows.map((r) => el("div", { class: "lt-row" },
+  return chartCard("Lift trends", "Estimated 1RM per session (Epley); change is first → latest in this period. Tap a lift for its history.",
+    el("div", { class: "lift-trends" }, rows.map((r) => el("a", { class: "lt-row", href: `#stats/ex/${encodeURIComponent(canon(r.name))}` },
       el("span", { class: "lt-name" }, r.name),
       sparkline(r.hist.map((h) => h.e1rm), { w: 84, h: 26 }),
       el("span", { class: "lt-val mono" }, `${Math.round(r.last)}`),

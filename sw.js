@@ -7,10 +7,10 @@ const VERSION = "wt-v2.0.0";
 const SHELL = [
   "./", "./index.html", "./manifest.webmanifest", "./css/app.css",
   "./icons/icon-192.png", "./icons/icon-512.png", "./icons/apple-touch-icon.png",
-  "./js/app.js", "./js/actions.js", "./js/analytics.js", "./js/audio.js", "./js/charts.js", "./js/data.js", "./js/db.js",
+  "./js/app.js", "./js/actions.js", "./js/analytics.js", "./js/audio.js", "./js/backup.js", "./js/charts.js", "./js/csv.js", "./js/data.js", "./js/db.js",
   "./js/health.js", "./js/library.js", "./js/rest.js", "./js/store.js", "./js/strava.js", "./js/util.js",
   "./js/plans/lift-plans.js", "./js/plans/run-plan.js",
-  "./js/views/coach.js", "./js/views/common.js", "./js/views/lift.js", "./js/views/log.js", "./js/views/plans.js",
+  "./js/views/coach.js", "./js/views/common.js", "./js/views/exercise.js", "./js/views/lift.js", "./js/views/log.js", "./js/views/plans.js",
   "./js/views/quicklog.js", "./js/views/run.js", "./js/views/rundetail.js", "./js/views/session.js",
   "./js/views/settings.js", "./js/views/stats.js", "./js/views/today.js",
 ];

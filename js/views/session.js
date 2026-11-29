@@ -249,7 +249,7 @@ async function finish() {
     prs.length ? el("div", { class: "pr-list" }, el("h4", {}, "PRs"), ...prs.map((x) => el("p", {}, `${x.exercise}: ${x.weight} × ${x.reps}${x.pr === "reps" ? " (rep PR)" : ""}`))) : null,
     el("h4", {}, "Sets this week"),
     hbars({ rows: FOCUS_GROUPS.map((g) => ({ label: GROUP_LABEL[g], value: Math.round(wk[g] * 10) / 10 })), band: { lo: state.settings.muscleTargetLo, hi: state.settings.muscleTargetHi }, fmt: (v) => fmtNum(v, v % 1 ? 1 : 0) }));
-  // Session notes ride on the first logged set so they reach the workbook's Notes column.
+  // Session notes ride on the first logged set (they show in the day log and the CSV backup).
   const firstId = s.exercises.flatMap((e) => e.sets).find((x) => x.done && x.dbId)?.dbId;
   if (s.notes?.trim() && firstId) {
     const rec = await setsDB.get(firstId);

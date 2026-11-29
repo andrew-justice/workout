@@ -4,12 +4,12 @@ import { state } from "../store.js";
 import { kv } from "../db.js";
 import { loadAll, setCheck, streamsFor } from "../data.js";
 import { sessionsFor, planStatus, plannedRunMinutes, PLAN } from "../plans/run-plan.js";
-import { readiness, completion, analyzeRun, coachNotes, weekly, isRun } from "../analytics.js";
+import { readiness, completion, analyzeRun, coachNotes, weekly, isRun, liftInsights } from "../analytics.js";
 import { section, icon, statusChip, gradeChip, statTile, KIND_ICON, emptyState } from "./common.js";
 import { liftTarget } from "./lift.js";
 import { startSession } from "./session.js";
 import { briefCard, plannedFor } from "./run.js";
-import { syncStrava, pasteHealth, exportArchive, pipeStatus } from "../actions.js";
+import { syncStrava, pasteHealth, pipeStatus } from "../actions.js";
 
 const enc = encodeURIComponent;
 const hm = (min) => (min == null ? "—" : `${Math.floor(min / 60)}:${String(Math.round(min % 60)).padStart(2, "0")}`);
@@ -71,6 +71,8 @@ export async function render(root) {
   const rows = weekly(data.acts, data.sets, 3, d);
   const notes = coachNotes({ acts: data.acts, sets: data.sets, days: data.days, date: d, settings: s, weeklyRows: rows,
     plannedNow: plannedRunMinutes(d), plannedPrev: plannedRunMinutes(addDays(d, -7)) });
+  // The most pressing lift check-in (a lift dropping or stuck) joins the notes; the rest live in Stats.
+  for (const n of liftInsights(data.sets, d).filter((x) => x.key && x.kind === "warn").slice(0, 1)) notes.push({ kind: "warn", tag: n.tag, text: n.text });
   if (notes.length) {
     root.appendChild(section("Coach", el("div", { class: "notes" }, notes.map((n) =>
       el("div", { class: `note note-${n.kind}` }, icon(n.kind === "warn" ? "alert" : n.kind === "up" ? "check" : "info"),
@@ -176,6 +178,5 @@ async function pipesRow(data) {
     el("span", { class: "pipe-action" }, action));
   return section("Data", el("div", { class: "pipes card" },
     pipe("Strava", "sync", p.strava, p.strava.ok ? "Sync" : "Connect", () => (p.strava.ok ? syncStrava() : (location.hash = "#settings"))),
-    pipe("Apple Health", "heart", p.health, "Paste", () => pasteHealth()),
-    pipe("Workbook", "clipboard", p.archive, "Export", () => exportArchive())));
+    pipe("Apple Health", "heart", p.health, "Paste", () => pasteHealth())));
 }

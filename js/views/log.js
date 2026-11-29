@@ -5,7 +5,7 @@ import { sets as setsDB } from "../db.js";
 import { loadAll, setCheck, streamsFor } from "../data.js";
 import { categorize, analyzeRun, isRun, workingSets, completion, e1rm } from "../analytics.js";
 import { sessionsFor } from "../plans/run-plan.js";
-import { isWarmup } from "../library.js";
+import { isWarmup, canon } from "../library.js";
 import { pageHead, icon, gradeChip, statusChip, emptyState, backLink, KIND_ICON, section } from "./common.js";
 import { plannedFor } from "./run.js";
 
@@ -101,14 +101,14 @@ export async function renderDay(root, { date }) {
     for (const [name, arr] of byEx) {
       const best = Math.max(...arr.map((x) => e1rm(x.weight, x.reps)));
       card.appendChild(el("div", { class: "day-ex" },
-        el("div", { class: "day-ex-head" }, el("strong", {}, name), best ? el("span", { class: "muted small mono" }, `e1RM ${Math.round(best)}`) : null),
+        el("div", { class: "day-ex-head" }, el("a", { href: `#stats/ex/${encodeURIComponent(canon(name))}` }, el("strong", {}, name)), best ? el("span", { class: "muted small mono" }, `e1RM ${Math.round(best)}`) : null),
         el("div", { class: "set-chips" }, arr.map((x) => el("button", { class: `set-chip ${x.pr ? "pr" : ""}`, onclick: () => editSet(x, root, date) },
           `${fmtNum(+x.weight)}×${x.reps}${x.rpe ? ` @${x.rpe}` : ""}`, x.pr ? el("span", { class: "pr-badge" }, "PR") : null)))));
     }
     const notes = real.map((x) => x.notes).filter(Boolean);
     if (notes.length) card.appendChild(el("p", { class: "muted small" }, notes.join(" · ")));
     root.appendChild(section("Lifting", card,
-      el("p", { class: "muted small" }, real.some((x) => x.synced) ? "Sets marked archived are already in the workbook; edits here don't change it." : "Tap a set to fix or delete it.")));
+      el("p", { class: "muted small" }, "Tap a set to fix or delete it. Tap an exercise for its history.")));
   }
 
   const h = data.days.find((x) => x.date === date);
@@ -126,7 +126,7 @@ function editSet(rec, root, date) {
   const weight = el("input", { class: "text-input mono", inputmode: "decimal", value: String(rec.weight ?? "") });
   const rpe = el("input", { class: "text-input mono", inputmode: "decimal", value: rec.rpe == null ? "" : String(rec.rpe) });
   const body = el("div", { class: "form" },
-    el("p", { class: "muted small" }, `${rec.exercise} · set ${rec.setNum}${rec.synced ? " · already archived to the workbook" : ""}`),
+    el("p", { class: "muted small" }, `${rec.exercise} · set ${rec.setNum}`),
     el("div", { class: "grid3" },
       el("label", {}, el("span", { class: "field-label" }, "Reps"), reps),
       el("label", {}, el("span", { class: "field-label" }, "Weight"), weight),
@@ -140,7 +140,7 @@ function editSet(rec, root, date) {
     { label: "Save", kind: "accent", onClick: async () => {
       const r = parseFloat(reps.value);
       if (!(r > 0)) { toast("Reps must be a number"); return true; }
-      await setsDB.put({ ...rec, reps: r, weight: parseFloat(weight.value) || 0, rpe: parseFloat(rpe.value) || null, synced: rec.synced ? rec.synced : 0 });
+      await setsDB.put({ ...rec, reps: r, weight: parseFloat(weight.value) || 0, rpe: parseFloat(rpe.value) || null });
       toast("Saved"); after();
     } },
   ] });

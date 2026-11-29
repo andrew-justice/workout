@@ -198,10 +198,10 @@ export async function shareOrDownload(text, filename, mime = "application/json")
   return "downloaded";
 }
 
-export function pickFile(accept = ".json,application/json,text/plain") {
+export function pickFile(accept = ".json,application/json,text/plain", { multiple = false } = {}) {
   return new Promise((resolve) => {
-    const input = el("input", { type: "file", accept, style: "display:none" });
-    input.addEventListener("change", () => { resolve(input.files[0] || null); input.remove(); });
+    const input = el("input", { type: "file", accept, style: "display:none", multiple });
+    input.addEventListener("change", () => { resolve(multiple ? [...input.files] : input.files[0] || null); input.remove(); });
     document.body.appendChild(input);
     input.click();
   });

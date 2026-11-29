@@ -7,10 +7,10 @@ The app is one home-screen web app with five tabs:
 | **Today** | Readiness (resting HR, HRV, sleep), today's prescribed sessions with Start / Coach / Done / Skip, the week at a glance, the last run's grade, coach notes, and the three data pipes. |
 | **Lift** | The next lift from the run plan, any plan day, the live logger (supersets, rest timer, double-progression targets, PRs), weekly hard sets per muscle, quick log, plan editor. |
 | **Run** | The next run's brief and outline, Apple Watch custom-workout recipe, a voice interval coach, this week's runs with grades, the race projection, recent runs. |
-| **Stats** | Running volume, easy-run pace, resting HR, HRV, sleep, VO₂ max, steps, weekly sets per muscle, lift trends (e1RM), body weight / fat / lean mass, a training calendar and PRs — 4 weeks to 1 year. Every chart has a Table view. |
+| **Stats** | Running volume, easy-run pace, resting HR, HRV, sleep, VO₂ max, steps; lifting totals, this week vs last, a 4-week lift check-in (up / down / stalled), weekly sets and volume, sets per muscle, lift trends, recent sessions, best lifts; body weight / fat / lean mass; a training calendar — 4 weeks to 1 year. Tap a lift for its full history. Every chart has a Table view. |
 | **Log** | One feed of Strava activities and logged lifts; tap a day for everything that happened, and to fix or delete a set. |
 
-Your data stays on the phone (IndexedDB). Nothing you log is sent anywhere except Strava API calls, which go straight from the phone to Strava.
+Your data lives in the app on the phone (IndexedDB); a CSV backup is there when you want one. Nothing you log is sent anywhere; Strava calls go straight from the phone to Strava.
 
 ---
 
@@ -24,7 +24,7 @@ Merging this branch publishes it to GitHub Pages. Then:
 Your logged sets, plans, settings and any open session carry over. On first launch v2:
 
 - upgrades the database in place (adds stores for activities, streams and Health days — nothing is deleted),
-- re-dates sets that v1 stamped with the UTC date (evening sessions that landed on tomorrow) — only sets not yet exported to the workbook,
+- re-dates sets that v1 stamped with the UTC date (evening sessions that landed on tomorrow) — only sets not yet exported to the workbook, so the two still agree,
 - adds the **Upper Hypertrophy (Run Block)** plan next to your existing plans and points Lift A / Lift B at it (change in Settings → Lifting).
 
 ## 2. Connect Strava (one time, ~3 min)
@@ -40,7 +40,7 @@ Your logged sets, plans, settings and any open session carry over. On first laun
 
 If Strava returns you to Safari instead of the home-screen app, Safari shows a code. Copy it, open Workout from the home screen → Settings → Strava → **Finish connecting**, paste. (Codes expire within minutes; tap Connect again for a fresh one.)
 
-The Client Secret and tokens live only in the app's storage on the phone. They're excluded from backups and archives and never touch this repo.
+The Client Secret and tokens live only in the app's storage on the phone. They're excluded from every backup and never touch this repo.
 
 After that, the app syncs when you open it (at most every 30 min) and when you tap the sync arrow. Runs get laps, mile splits and best efforts; the newest runs also get heart-rate streams (for zones, drift and grade-adjusted pace). Strava allows 100 requests per 15 minutes; a normal sync uses a handful.
 
@@ -114,20 +114,16 @@ A home-screen web app can't read HealthKit, so a Shortcut gathers the numbers an
 
 Daily use: run the shortcut (a home-screen icon or the Shortcuts widget), open Workout, tap **Paste Health** on Today. iOS asks to allow the paste. Re-importing days you already have just refreshes them. Leave ErgData's own Health logging as it is — the app only reads.
 
-## 4. Archive to the workbook
+## 4. Your data, backups and older history
 
-`Workout_Tracker.xlsx` stays the long-term archive.
+Everything lives in the app: every set you log, every Strava activity, every Health day you paste. Nothing needs exporting, and all the charts and insights are in **Stats** (with a history page for each lift).
 
-1. App: Today → **Workbook**, or Settings → Data → **Export archive**. Save the `pwa_archive_YYYY-MM-DD.json` to **OneDrive → Workout Tracker → pwa_inbox**.
-2. Run **Sync Workout** (the a-Shell shortcut). The updated `pwa_sync.py` files:
-   - sets → **Workout Log** (sets already there are skipped),
-   - manual weigh-ins → **Body Stats**,
-   - Health days → **Health Daily** (new sheet, one row per day, updated in place),
-   - Strava activities → **Cardio Log** (new sheet, one row per activity, updated in place),
-   - plan edits → **Workout Plans**.
-3. To pull workbook history into the app: Settings → Data → **Import snapshot.json**.
+- **CSV backup** (Settings → Your data → **Export CSV backup**): lifts, activities, Health days, weigh-ins and plans as five CSV files that open in Excel or Numbers. On the iPhone, choose *Save to Files* and pick a folder (OneDrive works). Browsers that can't share files get one `.zip` of the same CSVs.
+- **Restore from CSV**: pick the CSV files (or the `.zip`). Restoring adds what's missing and never duplicates or deletes, so it is safe to run on a phone that already has data.
+- **Older history**: open `Workout_Tracker.xlsx` in Excel or Numbers, save the *Workout Log* sheet as CSV, and use **Restore from CSV**. A `snapshot.json` or plan file from the old sync tools also imports (Settings → Your data → *Bring in older history*).
+- **New phone**: *Move to a new phone* saves one full backup file that also carries settings; restore it on the new phone. Strava keys are never in any backup — connect Strava again.
 
-The archive needs the updated scripts from [`toolchain/`](../toolchain): copy `pwa_sync.py` and `sync_all.py` over the ones in your OneDrive folder. An older `pwa_sync.py` refuses the archive file (it stays in the inbox, nothing is lost); Settings → Data → **Sets as CSV** still makes the v1 CSV for it.
+The old Python sync tools and the workbook still work, but the app no longer needs them.
 
 ## 5. Running with the coach
 
@@ -146,5 +142,5 @@ The archive needs the updated scripts from [`toolchain/`](../toolchain): copy `p
 
 - No build step: `index.html`, `css/app.css`, ES modules under `js/`. Serve the folder (`python3 -m http.server`) and open it.
 - **Every deploy:** bump `VERSION` in `sw.js` (and `APP_VERSION` in `js/actions.js`) and list any new file in `SHELL`.
-- Tests: `node tests/run.mjs` (Playwright, Chromium at iPhone size). They start a local server, seed a v1 database, mock Strava, and walk every tab in every theme.
+- Tests: `node tests/run.mjs` (Playwright, Chromium at iPhone size). They start a local server, seed a v1 database, mock Strava, round-trip a CSV backup onto an empty phone, and walk every tab in every theme.
 - Data: `sets`, `kv`, `activities`, `streams`, `health` stores in IndexedDB `workout-tracker` (v2). Strava credentials live in `kv["strava"]` and are excluded from `exportAll()`.

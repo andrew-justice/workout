@@ -18,6 +18,7 @@ import * as run from "./views/run.js";
 import * as coach from "./views/coach.js";
 import * as rundetail from "./views/rundetail.js";
 import * as stats from "./views/stats.js";
+import * as exercise from "./views/exercise.js";
 import * as log from "./views/log.js";
 import * as settings from "./views/settings.js";
 
@@ -32,6 +33,7 @@ const ROUTES = [
   [/^#run\/coach\/(.+)$/, (m) => [(r) => coach.render(r, { id: decodeURIComponent(m[1]) }), "run", "Coach", false, coach.leave]],
   [/^#run\/a\/(.+)$/, (m) => [(r) => rundetail.render(r, { id: decodeURIComponent(m[1]) }), "run", "Run", false]],
   [/^#stats$/, () => [stats.render, "stats", "Stats", true]],
+  [/^#stats\/ex\/(.+)$/, (m) => [(r) => exercise.render(r, { name: decodeURIComponent(m[1]) }), "stats", "Lift history", false]],
   [/^#log$/, () => [log.render, "log", "Log", true]],
   [/^#log\/day\/(\d{4}-\d{2}-\d{2})$/, (m) => [(r) => log.renderDay(r, { date: m[1] }), "log", "Day", true]],
   [/^#settings$/, () => [settings.render, "", "Settings", false]],
@@ -100,7 +102,6 @@ async function seedPlans() {
   for (const [name, days] of Object.entries(BUILT_IN_PLANS)) if (!(name in pe)) { pe[name] = structuredClone(days); added++; }
   state.planEdits = pe;
   await kv.set("planEdits", pe);
-  if (added) await kv.set("plansDirty", true);
   await kv.set("seed.upperHyp.v1", { at: Date.now(), added });
 }
 
@@ -172,6 +173,8 @@ async function boot() {
   }
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") maybeAutoSync(); });
   registerSW();
+  // The app is the system of record now: ask the browser not to evict its storage (no prompt on iOS).
+  try { if (navigator.storage?.persist && !(await navigator.storage.persisted())) navigator.storage.persist().catch(() => {}); } catch { /* fine */ }
 }
 
 /** Strava sent us back somewhere that doesn't hold the app keys (e.g. Safari instead of the home-screen app). */

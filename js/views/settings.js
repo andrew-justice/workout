@@ -4,7 +4,8 @@ import { state, saveSettings, applyTheme, THEMES, activePlans, savePlans } from 
 import { kv, sets as setsDB, exportAll, importAll, eraseAll, counts } from "../db.js";
 import * as strava from "../strava.js";
 import { resetPlanCache } from "../plans/run-plan.js";
-import { syncStrava, pasteHealth, importHealthFile, manualHealthSheet, exportArchive, exportCsv, archivePending, APP_VERSION } from "../actions.js";
+import { syncStrava, pasteHealth, importHealthFile, manualHealthSheet, APP_VERSION } from "../actions.js";
+import { exportCsvBackup, restoreFromFiles, describeRestore } from "../backup.js";
 import { importPlansText } from "./plans.js";
 import { pageHead, section, icon } from "./common.js";
 
@@ -93,7 +94,7 @@ async function stravaSection(root) {
           el("li", {}, "Authorization Callback Domain: ", el("code", {}, location.hostname), "."),
           el("li", {}, "Copy the Client ID and Client Secret into the boxes below, then tap Connect and approve."),
           el("li", {}, "If Strava sends you back to Safari instead of this app, Safari shows a code: copy it and paste it in “Finish connecting”."))),
-      field("Client ID", idIn), field("Client Secret", secretIn, "Stays on this phone only — never in backups, exports or the workbook."),
+      field("Client ID", idIn), field("Client Secret", secretIn, "Stays on this phone only — never in a backup file."),
       el("button", { class: "btn accent full", onclick: async () => {
         if (!idIn.value.trim() || !secretIn.value.trim()) { toast("Add both the Client ID and Secret"); return; }
         await strava.saveCredentials(idIn.value, secretIn.value);
@@ -241,39 +242,28 @@ export async function importSnapshotText(textIn) {
 }
 
 async function dataSection(root) {
-  const p = await archivePending();
+  const meta = await kv.get("backupMeta");
+  const n = await counts();
   const bw = ((await kv.get("bodyWeights")) || []).slice().sort((a, b) => b.date.localeCompare(a.date));
   const snap = state.snapshot;
   const dateIn = el("input", { class: "text-input", type: "date", value: today() });
   const wIn = el("input", { class: "text-input mono", type: "number", inputmode: "decimal", step: "0.1", placeholder: "lb" });
-  const sec = section("Data");
+  const sec = section("Your data");
   sec.id = "data";
   sec.appendChild(el("div", { class: "card" },
-    el("h4", {}, "Archive to the workbook"),
-    el("p", { class: "small" }, `Ready: ${p.sets.length} sets · ${p.health.length} Health days · ${p.activities.length} activities${p.plansDirty ? " · plan edits" : ""}${p.meta.at ? ` · last archive ${timeAgo(p.meta.at)}` : ""}.`),
-    el("p", { class: "muted small" }, "Saves one pwa_archive file. Put it in OneDrive → Workout Tracker → pwa_inbox and run Sync Workout: pwa_sync.py files sets into Workout Log, Health into Health Daily, activities into Cardio Log, and plan edits into Workout Plans."),
+    el("p", { class: "small" }, `Everything lives in this app: ${fmtNum(n.sets)} sets, ${fmtNum(n.activities)} activities and ${fmtNum(n.health)} Health days on this phone. Nothing needs exporting.`),
+    el("h4", {}, "CSV backup"),
+    el("p", { class: "muted small" }, "Saves your lifts, activities, Health days, weigh-ins and plans as CSV files that open in Excel or Numbers. Keep a copy in OneDrive now and then."),
+    el("p", { class: "small" }, meta ? `Last backup ${timeAgo(meta.at)} (${fmtNum(meta.sets)} sets).` : "No backup yet."),
     el("div", { class: "btn-row" },
-      el("button", { class: "btn accent", onclick: async () => { await exportArchive(); repaint(root); } }, "Export archive"),
-      el("button", { class: "btn ghost", onclick: async () => {
-        if (!(await confirmSheet("Archive everything?", "Re-exports every set, Health day and activity on this phone. The sync script skips rows the workbook already has.", "Export all"))) return;
-        await exportArchive({ everything: true }); repaint(root);
-      } }, "Everything"),
-      el("button", { class: "btn ghost", onclick: async () => { await exportCsv(); repaint(root); } }, "Sets as CSV (old script)"))));
-
-  sec.appendChild(el("div", { class: "card" },
-    el("h4", {}, "From the workbook"),
-    el("p", { class: "small" }, snap ? `Snapshot from ${fmtDay(String(snap.generated).slice(0, 10))}: ${snap.library?.length || 0} exercises, ${Object.keys(snap.plans || {}).length} plans, ${snap.recentLog?.length || 0} logged sets.` : "No snapshot yet."),
-    el("div", { class: "btn-row" },
+      el("button", { class: "btn accent", onclick: async () => { await exportCsvBackup(); repaint(root); } }, "Export CSV backup"),
       el("button", { class: "btn outline", onclick: async () => {
-        const f = await pickFile(".json,application/json"); if (!f) return;
-        try { const r = await importSnapshotText(await f.text()); toast(`Snapshot loaded · ${r.sets} past sets${r.plans ? ` · ${r.plans} new plans` : ""}`, 3500); repaint(root); }
-        catch (e) { toast(e.message || "Couldn't read that file", 4000); }
-      } }, "Import snapshot.json"),
-      el("button", { class: "btn outline", onclick: async () => {
-        const f = await pickFile(".json,application/json"); if (!f) return;
-        try { const r = await importPlansText(await f.text()); await kv.set("plansDirty", true); toast(`Plans: ${r.added} added · ${r.updated} updated · ${r.deleted} deleted`, 3500); repaint(root); }
-        catch (e) { toast(e.message || "Couldn't read that plan file", 4000); }
-      } }, "Import plans JSON"))));
+        const files = await pickFile(".csv,text/csv,.zip,application/zip", { multiple: true });
+        if (!files?.length) return;
+        try { const r = await restoreFromFiles(files); toast(describeRestore(r), 5000); repaint(root); }
+        catch (e) { toast(e.message || "Couldn't read those files", 4500); }
+      } }, "Restore from CSV")),
+    el("p", { class: "muted small" }, "Restoring adds what's missing; nothing already on the phone is duplicated or deleted. It also takes your workbook's Workout Log sheet saved as CSV.")));
 
   sec.appendChild(el("div", { class: "card" },
     el("h4", {}, "Body weight"),
@@ -281,49 +271,61 @@ async function dataSection(root) {
     el("div", { class: "row gap" }, dateIn, wIn, el("button", { class: "btn accent", onclick: async () => {
       const w = parseFloat(wIn.value); if (!(w > 50 && w < 500)) { toast("Enter a weight in lb"); return; }
       const all = ((await kv.get("bodyWeights")) || []).filter((e) => e.date !== dateIn.value);
-      all.push({ date: dateIn.value, weight: w, synced: 0 });
+      all.push({ date: dateIn.value, weight: w });
       await kv.set("bodyWeights", all); emit("data"); toast("Weight saved"); repaint(root);
     } }, "Add")),
     bw.length ? el("div", { class: "list" }, bw.slice(0, 5).map((e) => el("div", { class: "list-row" },
-      el("span", { class: "grow" }, `${fmtDay(e.date)} · ${fmtNum(e.weight, 1)} lb${e.synced ? "" : " · not archived"}`),
+      el("span", { class: "grow" }, `${fmtDay(e.date)} · ${fmtNum(e.weight, 1)} lb`),
       el("button", { class: "link-btn danger", onclick: async () => {
         const all = ((await kv.get("bodyWeights")) || []).filter((x) => x.date !== e.date);
         await kv.set("bodyWeights", all); emit("data"); repaint(root);
       } }, "Delete")))) : null));
 
-  sec.appendChild(el("div", { class: "card" },
-    el("h4", {}, "Backup"),
-    el("p", { class: "muted small" }, "One file with everything on this phone except your Strava keys."),
+  sec.appendChild(details("Bring in older history (one time)",
+    el("p", { class: "small" }, "Your history from before this app version is already here. To pull in anything else from Workout_Tracker.xlsx: open it in Excel or Numbers, save the Workout Log sheet as CSV, and use Restore from CSV above. A snapshot.json or a plan file from the old sync tools works too."),
+    snap ? el("p", { class: "muted small" }, `Last snapshot: ${fmtDay(String(snap.generated).slice(0, 10))}, ${snap.recentLog?.length || 0} sets.`) : null,
     el("div", { class: "btn-row" },
-      el("button", { class: "btn outline", onclick: async () => { await shareOrDownload(JSON.stringify(await exportAll()), `workout_backup_${today()}.json`); } }, "Back up"),
+      el("button", { class: "btn outline", onclick: async () => {
+        const f = await pickFile(".json,application/json"); if (!f) return;
+        try { const r = await importSnapshotText(await f.text()); toast(`Snapshot loaded · ${r.sets} past sets${r.plans ? ` · ${r.plans} new plans` : ""}`, 3500); repaint(root); }
+        catch (e) { toast(e.message || "Couldn't read that file", 4000); }
+      } }, "Import snapshot.json"),
+      el("button", { class: "btn ghost", onclick: async () => {
+        const f = await pickFile(".json,application/json"); if (!f) return;
+        try { const r = await importPlansText(await f.text()); toast(`Plans: ${r.added} added · ${r.updated} updated · ${r.deleted} deleted`, 3500); repaint(root); }
+        catch (e) { toast(e.message || "Couldn't read that plan file", 4000); }
+      } }, "Import a plan file"))));
+
+  sec.appendChild(details("Move to a new phone (full backup file)",
+    el("p", { class: "muted small" }, "One .json file with everything, settings included (not your Strava keys). Restoring it on a new phone brings the app back exactly as it was."),
+    el("div", { class: "btn-row" },
+      el("button", { class: "btn outline", onclick: async () => { await shareOrDownload(JSON.stringify(await exportAll()), `workout_full_backup_${today()}.json`); } }, "Save full backup"),
       el("button", { class: "btn ghost", onclick: async () => {
         const f = await pickFile(".json,application/json"); if (!f) return;
         let b; try { b = JSON.parse(await f.text()); } catch { toast("That file isn't JSON"); return; }
-        if (b?.wt !== "backup-v2") { toast("That isn't a Workout backup"); return; }
+        if (b?.wt !== "backup-v2") { toast("That isn't a Workout full backup"); return; }
         if (!(await confirmSheet("Restore this backup?", `Replaces the sets on this phone with the backup's ${b.sets?.length || 0}, and restores its settings, plans, activities and Health days.`, "Restore", "danger"))) return;
         await importAll(b); toast("Restored — reloading"); setTimeout(() => location.reload(), 800);
-      } }, "Restore")),
-    el("button", { class: "btn ghost danger full", onclick: async () => {
-      if (!(await confirmSheet("Erase everything?", "Deletes every set, activity, Health day, plan and setting on this phone. The workbook isn't touched. Back up first if unsure.", "Erase", "danger"))) return;
-      if (!(await confirmSheet("Really erase?", "This can't be undone.", "Erase everything", "danger"))) return;
-      await eraseAll(); try { localStorage.clear(); } catch { /* fine */ }
-      location.reload();
-    } }, "Erase everything on this phone")));
+      } }, "Restore full backup"))));
+
+  sec.appendChild(el("button", { class: "btn ghost danger full", onclick: async () => {
+    if (!(await confirmSheet("Erase everything?", "Deletes every set, activity, Health day, plan and setting on this phone. Export a CSV backup first if unsure.", "Erase", "danger"))) return;
+    if (!(await confirmSheet("Really erase?", "This can't be undone.", "Erase everything", "danger"))) return;
+    await eraseAll(); try { localStorage.clear(); } catch { /* fine */ }
+    location.reload();
+  } }, "Erase everything on this phone"));
   return sec;
 }
 
 // ── About ──────────────────────────────────────────────────────────
 async function aboutSection() {
-  const n = await counts();
   let persisted = null;
   try { persisted = await navigator.storage?.persisted?.(); } catch { /* unsupported */ }
-  const sec = section("About", el("div", { class: "card" },
-    el("p", { class: "small" }, `Workout ${APP_VERSION} · ${fmtNum(n.sets)} sets · ${fmtNum(n.activities)} activities · ${fmtNum(n.health)} Health days on this phone.`),
+  return section("About", el("div", { class: "card" },
+    el("p", { class: "small" }, `Workout ${APP_VERSION}. Your data is stored on this phone; coaching is rule-based and runs here too. Strava data is never sent anywhere else.`),
     persisted === false ? el("button", { class: "btn outline", onclick: async () => {
       const ok = await navigator.storage.persist().catch(() => false);
       toast(ok ? "This phone will keep the app's data" : "The browser decides — home-screen apps are kept anyway");
-    } }, "Keep data on this phone") : persisted ? el("p", { class: "muted small" }, "Storage is persistent.") : null,
-    el("p", { class: "muted small" }, "Coaching is rule-based and runs on this phone. Strava data is never sent anywhere else."),
+    } }, "Keep data on this phone") : persisted ? el("p", { class: "muted small" }, "Storage is marked persistent.") : null,
     el("a", { href: "https://github.com/andrew-justice/workout/blob/main/docs/SETUP.md", target: "_blank", rel: "noopener" }, "Setup guide")));
-  return sec;
 }

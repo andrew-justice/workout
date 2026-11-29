@@ -469,3 +469,70 @@ export function coachNotes({ acts, sets, days, date, settings, weeklyRows, plann
 }
 
 export { fmtDur, paceFromSpeed };
+
+// ════════════════════════════ lifting dashboard (formerly the workbook + Python report) ════════════════════════════
+const vol = (s) => (+s.weight || 0) * (+s.reps || 0);
+
+/** Lifting totals in [from, to]: sessions (days lifted), working sets, reps, volume (lb). */
+export function liftTotals(sets, from, to) {
+  const ws = workingSets(sets).filter((s) => s.date >= from && s.date <= to);
+  return { sessions: new Set(ws.map((s) => s.date)).size, sets: ws.length, reps: sum(ws.map((s) => +s.reps || 0)), volume: sum(ws.map(vol)) };
+}
+
+/** Per-exercise records, best first: best e1RM (and the set that made it), heaviest weight, sets, volume, last done. */
+export function exerciseTable(sets) {
+  const rows = new Map();
+  for (const s of workingSets(sets)) {
+    if (!(+s.reps > 0)) continue;
+    const k = canon(s.exercise);
+    const r = rows.get(k) || { key: k, name: s.exercise, bestE1rm: 0, bestSet: null, heaviest: 0, sets: 0, volume: 0, last: "" };
+    const e = e1rm(s.weight, s.reps);
+    if (e > r.bestE1rm) { r.bestE1rm = e; r.bestSet = { weight: +s.weight || 0, reps: +s.reps, date: s.date }; }
+    r.heaviest = Math.max(r.heaviest, +s.weight || 0);
+    r.sets++; r.volume += vol(s);
+    if (s.date >= r.last) { r.last = s.date; r.name = s.exercise; }
+    rows.set(k, r);
+  }
+  return [...rows.values()].sort((a, b) => b.bestE1rm - a.bestE1rm || b.volume - a.volume);
+}
+
+/**
+ * Four weeks against the four before (what the Python report used to print): which lifts are
+ * climbing, dropping or stuck at a high effort, and whether total lifting volume swung by > 25%.
+ */
+export function liftInsights(sets, date = localDate()) {
+  const ws = workingSets(sets).filter((s) => +s.reps > 0);
+  const cut = addDays(date, -28), prior = addDays(date, -56);
+  const recent = ws.filter((s) => s.date > cut && s.date <= date), previous = ws.filter((s) => s.date > prior && s.date <= cut);
+  const out = [];
+  for (const [key, r] of groupBy(recent, (s) => canon(s.exercise))) {
+    const p = previous.filter((s) => canon(s.exercise) === key);
+    if (r.length < 2 || p.length < 2) continue;
+    const rE = Math.max(...r.map((s) => e1rm(s.weight, s.reps))), pE = Math.max(...p.map((s) => e1rm(s.weight, s.reps)));
+    if (!rE || !pE) continue;
+    const diff = rE - pE, name = r.at(-1).exercise;
+    if (diff > 5) out.push({ kind: "up", tag: "Up", key, diff, text: `${name}: estimated 1RM up ${Math.round(diff)} lb on the 4 weeks before. Keep adding load.` });
+    else if (diff < -10) out.push({ kind: "warn", tag: "Down", key, diff, text: `${name}: estimated 1RM down ${Math.round(-diff)} lb on the 4 weeks before. Unless it was a planned light week, check sleep and take a lighter week.` });
+    else if (Math.abs(diff) <= 2) {
+      const rpes = r.map((s) => +s.rpe).filter((x) => x > 0);
+      if (rpes.length && mean(rpes) >= 8.5) out.push({ kind: "warn", tag: "Stalled", key, diff, text: `${name}: flat for 4 weeks at RPE ${round(mean(rpes), 1)}. Drop the load about 10% for a week, then build back.` });
+    }
+  }
+  const rv = sum(recent.map(vol)), pv = sum(previous.map(vol));
+  if (pv > 0 && rv > 0) {
+    const ch = ((rv - pv) / pv) * 100;
+    if (ch > 25) out.push({ kind: "warn", tag: "Volume", text: `Lifting volume is up ${Math.round(ch)}% on the 4 weeks before. Fine while running is easy; ease off if runs feel heavy.` });
+    else if (ch < -25) out.push({ kind: "info", tag: "Volume", text: `Lifting volume is down ${Math.round(-ch)}% on the 4 weeks before — expected in down weeks and the race block, otherwise get both sessions in.` });
+  }
+  const order = { warn: 0, up: 1, info: 2 };
+  return out.sort((a, b) => order[a.kind] - order[b.kind] || Math.abs(b.diff || 0) - Math.abs(a.diff || 0));
+}
+
+/** Latest, 30-day change and average for a dated value list [{x: iso, y}]. */
+export function trendSummary(points, date = localDate()) {
+  const p = points.filter((q) => q.y != null).sort((a, b) => a.x.localeCompare(b.x));
+  if (!p.length) return null;
+  const last = p.at(-1);
+  const ref = [...p].reverse().find((q) => q.x <= addDays(date, -30));
+  return { last, change30: ref ? last.y - ref.y : null, ref, avg: mean(p.map((q) => q.y)), n: p.length };
+}

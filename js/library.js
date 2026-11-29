@@ -102,10 +102,13 @@ const ALIASES = {
 
 const WARMUP_RE = /warm.?up|mobility|stretch|foam roll/i;
 
+const MAP_LC = new Map(Object.keys(MAP).map((k) => [k.toLowerCase(), k]));
+/** One name per exercise, whatever the capitalisation or alias ("db curl", "Dumbbell curl" → "Dumbbell Curl"). */
 export function canon(name) {
   if (!name) return "";
-  const t = String(name).trim();
-  return ALIASES[t.toLowerCase()] || t;
+  const t = String(name).trim().replace(/\s+/g, " ");
+  const lc = t.toLowerCase();
+  return ALIASES[lc] || MAP_LC.get(lc) || lc.replace(/(^|[\s(\-/])([a-z])/g, (m, a, b) => a + b.toUpperCase());
 }
 export const isWarmup = (name) => WARMUP_RE.test(name || "");
 

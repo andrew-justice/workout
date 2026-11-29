@@ -267,25 +267,71 @@ await page.getByRole("button", { name: "End", exact: true }).click(); await page
 ok(/Coached run complete/i.test(await text()), "end → completion card");
 await page.getByRole("button", { name: "Close" }).click(); await page.waitForTimeout(300);
 
-// ── 7. archive bundle → workbook ───────────────────────────────────
-console.log("\n7. Archive");
+// ── 7. CSV backup → restore on a fresh phone ───────────────────────
+console.log("\n7. CSV backup and restore");
+const countAll = (pg) => pg.evaluate(async () => {
+  const db = await new Promise((r) => { const q = indexedDB.open("workout-tracker"); q.onsuccess = () => r(q.result); });
+  const n = (st) => new Promise((r) => { const q = db.transaction(st).objectStore(st).count(); q.onsuccess = () => r(q.result); });
+  const plans = await new Promise((r) => { const q = db.transaction("kv").objectStore("kv").get("planEdits"); q.onsuccess = () => r(q.result); });
+  const out = { sets: await n("sets"), activities: await n("activities"), health: await n("health"), plans: Object.keys(plans || {}).filter((k) => plans[k]).sort() };
+  db.close(); return out;
+});
 await go("#settings");
-const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Export archive" }).click()]);
-const archivePath = join(OUT, download.suggestedFilename());
-await download.saveAs(archivePath);
-const bundle = JSON.parse(await readFile(archivePath, "utf8"));
-ok(bundle.wt === "archive-v1" && /^pwa_archive_\d{4}-\d{2}-\d{2}\.json$/.test(download.suggestedFilename()), `archive file ${download.suggestedFilename()}`);
-ok(bundle.sets.length === 5 && bundle.sets.every((s) => s.exercise && s.date), `archive carries the 5 unexported sets (got ${bundle.sets.length})`);
-ok(bundle.health.length >= 45 && bundle.activities.length === ACTS.length, `archive carries Health days (${bundle.health.length}) and activities (${bundle.activities.length})`);
-ok(bundle.plans && bundle.plans["Upper Hypertrophy (Run Block)"], "archive carries the plan edits");
-ok(!JSON.stringify(bundle).includes("test-secret-not-real") && !JSON.stringify(bundle).includes("ref-1"), "no Strava secret or token in the archive");
+const before7 = await countAll(page);
+const [zipDl] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Export CSV backup" }).click()]);
+const zipPath = join(OUT, zipDl.suggestedFilename());
+await zipDl.saveAs(zipPath);
+ok(/^workout_backup_\d{4}-\d{2}-\d{2}\.zip$/.test(zipDl.suggestedFilename()), `backup file ${zipDl.suggestedFilename()} (a .zip of CSVs where the share sheet isn't available)`);
+const { spawnSync } = await import("node:child_process");
+const py = spawnSync("python3", ["-c", "import sys,zipfile,csv,io,json; z=zipfile.ZipFile(sys.argv[1]); print(json.dumps({n: len(list(csv.reader(io.StringIO(z.read(n).decode('utf-8'))))) for n in z.namelist()}))", zipPath], { encoding: "utf8" });
+if (py.status === 0) {
+  const listing = JSON.parse(py.stdout);
+  const names = Object.keys(listing).map((n) => n.replace(/_\d{4}-\d{2}-\d{2}\.csv$/, ""));
+  ok(["workout_lifts", "workout_activities", "workout_health", "workout_bodyweight", "workout_plans"].every((n) => names.includes(n)), `zip opens with Python and holds 5 CSVs (${names.join(", ")})`);
+  const rowsOf = (prefix) => listing[Object.keys(listing).find((n) => n.startsWith(prefix))] - 1;
+  ok(rowsOf("workout_lifts") === before7.sets && rowsOf("workout_activities") === before7.activities && rowsOf("workout_health") === before7.health,
+    `CSV rows match the phone: ${rowsOf("workout_lifts")} sets, ${rowsOf("workout_activities")} activities, ${rowsOf("workout_health")} Health days`);
+} else console.log("  · python3 not available — skipped the independent zip check");
+const zipText = await readFile(zipPath);
+ok(!zipText.includes(Buffer.from("test-secret-not-real")) && !zipText.includes(Buffer.from("ref-1")), "no Strava secret or token in the backup");
 await page.waitForTimeout(300);
-const again = await text();
-ok(/Ready: 0 sets/i.test(again), "sets are marked archived after export");
-const [bk] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Back up" }).click()]);
-const backup = JSON.parse(await readFile(await bk.path(), "utf8"));
-ok(backup.wt === "backup-v2" && !("strava" in backup.kv) && !JSON.stringify(backup).includes("test-secret-not-real"), "backup excludes Strava credentials");
-await writeFile(join(OUT, "archive-path.txt"), archivePath);
+ok(/Last backup just now/i.test(await text()), "Settings shows when the last backup ran");
+await page.locator("#data").scrollIntoViewIfNeeded(); await shot("07-settings");
+
+// a brand-new phone: empty storage, restore from the zip
+const ctxR = await browser.newContext({ viewport: { width: 390, height: 844 }, timezoneId: "America/New_York", serviceWorkers: "block" });
+await ctxR.route(/fonts\.(googleapis|gstatic)\.com/, (r) => r.fulfill({ status: 200, contentType: "text/css", body: "" }));
+const pR = await ctxR.newPage();
+pR.on("pageerror", (e) => errors.push(`pageerror (restore): ${e.message}`));
+await pR.goto(`${BASE}#settings`); await pR.waitForTimeout(1000);
+const pick = async (paths) => { const [fc] = await Promise.all([pR.waitForEvent("filechooser"), pR.getByRole("button", { name: "Restore from CSV" }).click()]); await fc.setFiles(paths); await pR.waitForTimeout(1500); };
+await pick([zipPath]);
+const after7 = await countAll(pR);
+ok(after7.sets === before7.sets && after7.activities === before7.activities && after7.health === before7.health,
+  `restore on an empty phone brings everything back (${after7.sets} sets, ${after7.activities} activities, ${after7.health} Health days)`);
+ok(before7.plans.every((n) => after7.plans.includes(n)), `plans restored (${after7.plans.join(", ")})`);
+await pick([zipPath]);
+const again7 = await countAll(pR);
+ok(again7.sets === after7.sets && again7.activities === after7.activities && again7.health === after7.health, "restoring the same backup twice adds nothing");
+// the workbook's Workout Log sheet saved as CSV (its own column names and US dates)
+const wbCsv = join(OUT, "Workout Log.csv");
+await writeFile(wbCsv, "Date,Workout Name,Exercise,Set #,Reps,Weight (lbs),RPE,Notes,Volume,e1RM\r\n8/3/2026,Upper A,Dumbbell Bench Press,1,10,50,7,,500,66.7\r\n8/3/2026,Upper A,Dumbbell Bench Press,2,9,50,8,\"felt good, slow lower\",450,65\r\n,,,,,,,,,\r\n");
+await pick([wbCsv]);
+const wb7 = await countAll(pR);
+ok(wb7.sets === again7.sets + 2, "a workbook Workout Log CSV imports (2 rows, blank rows skipped)");
+await pR.goto(`${BASE}#stats`); await pR.waitForTimeout(1200);
+const st7 = (await pR.locator("#app").innerText()).toLowerCase();
+ok(st7.includes("best lifts, all time") && st7.includes("volume per week") && st7.includes("recent sessions") && st7.includes("this week so far"), "restored data drives Stats (records, weekly volume, recent sessions, week vs week)");
+await ctxR.close();
+
+// one lift's history
+await go(`#stats/ex/${encodeURIComponent("dumbbell bench press")}`);
+await page.waitForTimeout(700);
+const ex7 = await text();
+if (!/Every session/i.test(ex7)) console.log("    [debug] exercise page:", ex7.slice(0, 400).replace(/\n+/g, " | "));
+ok(/Best e1RM/i.test(ex7) && /Every session/i.test(ex7) && (await page.locator(".chart svg path.line").count()) >= 1, "exercise history page: bests, e1RM chart, every session");
+ok(/Next time:/.test(ex7), "exercise page shows the next target from the plan");
+await shot("07-exercise");
 
 // ── 7b. plan editor, quick log, set edit ───────────────────────────
 console.log("\n7b. Plans, quick log, edits");
@@ -304,7 +350,6 @@ const dayName = page.locator(".day-name").first();
 await dayName.fill("Upper A · Press, Row & Arms"); await dayName.dispatchEvent("change"); await page.waitForTimeout(900);
 const pe = await kvGet("planEdits");
 ok(Object.keys(pe["Upper Hypertrophy (Run Block)"] || {})[0] === "Upper A · Press, Row & Arms", "plan editor renames a day");
-ok((await kvGet("plansDirty")) === true, "plan edits flagged for the next archive");
 const before = await setCount();
 await go("#lift/quick");
 const qName = page.locator(".ac-wrap input").first();
