@@ -483,6 +483,79 @@ const wxBefore = await page.locator(".card.weather").count();
 await page.locator(".card.weather").first().getByRole("button", { name: "Keep it" }).click(); await page.waitForTimeout(700);
 ok((await page.locator(".card.weather").count()) === wxBefore - 1, "“Keep it” dismisses the warning for that run");
 await page.evaluate(async () => { const { kv } = await import(new URL("js/db.js", location.href).href); await kv.del("weatherKeep"); });
+
+// ── 2.4: sleep score and need, strain, journal, usual ranges, fitness age ──
+const s24 = await page.evaluate(async () => {
+  const sl = await import(new URL("js/sleep.js", location.href).href);
+  const i = await import(new URL("js/insights.js", location.href).href);
+  const j = await import(new URL("js/journal.js", location.href).href);
+  const { loadAll } = await import(new URL("js/data.js", location.href).href);
+  const u = await import(new URL("js/util.js", location.href).href);
+  const data = await loadAll(true);
+  const at = (date, h, m) => new Date(`${date}T${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:00`).getTime();
+  // five steady nights, 10:30 PM → 6:30 AM, then a short, late one
+  const days = [];
+  for (let k = 0; k < 6; k++) {
+    const date = u.addDays("2026-11-10", k), prev = u.addDays(date, -1), late = k === 5;
+    days.push({ date, sleepMin: late ? 330 : 450, deepMin: 70, remMin: 100, coreMin: late ? 160 : 280, awakeMin: 20, bedAt: at(prev, late ? 23 : 22, late ? 55 : 30), wakeAt: at(date, late ? 5 : 6, 30) });
+  }
+  const nights = sl.sleepNights(days, () => 0, { sleepNeed: 480 }, "2026-11-11", "2026-11-15");
+  const plan = sl.bedtimePlan(days, nights, 15, { sleepNeed: 480 }, { date: "2026-11-15", runStart: 5 * 60 + 30 });
+  const journal = {};
+  for (let k = 0; k < 12; k++) journal[u.addDays("2026-10-01", k)] = k % 3 === 0 ? ["alcohol"] : [];
+  const eff = j.tagEffects(journal, (date) => ({ recovery: journal[date]?.includes("alcohol") ? 50 : 70, hrv: journal[date]?.includes("alcohol") ? 45 : 50, rhr: 55, sleep: 80 }), { date: "2026-10-20" });
+  return {
+    steady: nights[3].score, steadyParts: nights[3].parts.map((p) => p.key).join(","), short: nights[4], plan,
+    strain: [i.strainOf(0), i.strainOf(80), i.strainOf(150)], targets: ["good", "warn", "bad"].map((l) => i.strainTarget(l)),
+    fa: [i.fitnessAge(50, "male"), i.fitnessAge(47, "male"), i.fitnessAge(60, "male"), i.fitnessAge(40, "female")], norm: Math.round(i.vo2Norm(33, "male") * 10) / 10,
+    range: i.usualRange(Array.from({ length: 20 }, (_, k) => ({ x: u.addDays("2026-10-01", k), y: 50 + (k % 2 ? 2 : -2) })), "2026-10-21"),
+    eff: eff[0], health: data.days.filter((x) => x.bedAt && x.wakeAt).length,
+  };
+});
+ok(s24.steady >= 85 && s24.steadyParts === "hours,eff,cons,rest" && s24.short.score < s24.steady - 15 && s24.short.parts.find((p) => p.key === "cons").score === 0,
+  `sleep score: a steady 7½-hour night scores ${s24.steady}; a short, late one ${s24.short.score} (${s24.short.parts.map((p) => `${p.label} ${p.score}`).join(", ")})`);
+ok(s24.plan.forRun && s24.plan.wake === 300 && s24.plan.need > 480 && s24.plan.bed === Math.floor((300 - s24.plan.need - 15) / 5) * 5,
+  `bedtime: up at 5:00 for a 5:30 run, need ${s24.plan.need} min (debt ${s24.plan.debt}, hard day +${s24.plan.extra}) → in bed ${s24.plan.bed} min from midnight`);
+ok(s24.strain.join() === "0,13.3,17.8" && s24.targets.map((t) => `${t.lo}-${t.hi}`).join() === "14-18,10-14,0-10", `strain 0–21 from load (0, 80, 150 → ${s24.strain.join(", ")}) and a target by recovery`);
+ok(s24.fa.join() === "33,45,20,35" && s24.norm === 50, `fitness age from VO₂ max (men 50 → ${s24.fa[0]}, 47 → ${s24.fa[1]}; women 40 → ${s24.fa[3]}); the HUNT average at 33 is ${s24.norm}`);
+ok(Math.abs(s24.range.lo - 48) < 0.3 && Math.abs(s24.range.hi - 52) < 0.3, `usual range = 60-day mean ± 1 SD (${s24.range.lo.toFixed(1)}–${s24.range.hi.toFixed(1)})`);
+ok(s24.eff?.key === "alcohol" && s24.eff.n === 4 && Math.round(s24.eff.recovery) === -20 && Math.round(s24.eff.hrv) === -10, `journal effect: alcohol → recovery ${s24.eff?.recovery}, HRV ${Math.round(s24.eff?.hrv)}%`);
+ok(s24.health >= 10, `the Health import keeps bed and wake times (${s24.health} nights)`);
+await go("#today");
+const dialsTxt = await page.locator(".card.dials").innerText().catch(() => "");
+ok(/Sleep/.test(dialsTxt) && /Strain/.test(dialsTxt) && /Target \d+–\d+/.test(dialsTxt) && /Tonight: in bed by \d+:\d\d (AM|PM)/.test(dialsTxt),
+  `Today: last night's sleep score, strain against a target, tonight's bedtime (${(dialsTxt.match(/Tonight[^.]*\./) || [""])[0]})`);
+if (SHOTS) await page.locator(".card.dials").screenshot({ path: join(OUT, "15-dials.png") });
+const jc = page.locator(".card.journal");
+await jc.getByRole("button", { name: "Alcohol" }).click(); await page.waitForTimeout(300);
+const jr = await page.evaluate(async () => (await import(new URL("js/journal.js", location.href).href)).getJournal());
+const jDay = Object.keys(jr).find((k) => jr[k].includes("alcohol"));
+ok(!!jDay && (await jc.getByRole("button", { name: "Alcohol" }).getAttribute("aria-pressed")) === "true", `journal: a tap saves the tag for ${jDay}`);
+await jc.getByRole("button", { name: "Alcohol" }).click(); await page.waitForTimeout(300);
+ok(/Logged: nothing to note/.test(await jc.innerText()), "tapping it again leaves the day logged with nothing to note");
+if (SHOTS) await jc.screenshot({ path: join(OUT, "15-journal.png") });
+await page.evaluate(async () => {
+  const u = await import(new URL("js/util.js", location.href).href);
+  const { kv } = await import(new URL("js/db.js", location.href).href);
+  const j = (await kv.get("journal")) || {};
+  for (let k = 3; k <= 26; k++) j[u.addDays(u.today(), -k)] = k % 4 === 0 ? ["alcohol", "lateMeal"] : k % 5 === 0 ? ["caffeine"] : [];
+  await kv.set("journal", j); u.emit("data");
+});
+await go("#settings");
+const you = page.locator("#you");
+await you.locator("input").first().fill("1990"); await you.locator("input").first().dispatchEvent("change");
+await you.locator("select").first().selectOption("male"); await page.waitForTimeout(300);
+if (SHOTS) await you.screenshot({ path: join(OUT, "15-settings-you.png") });
+await go("#stats"); await page.waitForTimeout(700);
+const st24 = await text();
+ok(/Sleep score/.test(st24) && /Sleep against need/.test(st24) && /Sleep stages/.test(st24) && /Bed and wake times/.test(st24), "Stats → Sleep: score, sleep against need, stages, bed and wake times");
+ok(/Recovery calendar/.test(st24) && /Recovery and strain/.test(st24) && /usual range/i.test(st24), "a recovery calendar, recovery against strain, and usual-range bands");
+ok(/What affects your recovery/.test(st24) && /Alcohol/.test(st24) && /Recovery [−+]?\d+/.test(st24), "journal tags show what they do to the next morning");
+ok(/Fitness age/.test(st24) && new RegExp(`you're ${new Date().getFullYear() - 1990}`).test(st24), "fitness age from VO₂ max once birth year and sex are set");
+ok(await noOverflow(), "Stats with the new cards fits the phone width");
+if (SHOTS) for (const t of ["Recovery calendar", "Recovery and strain", "Sleep score", "Sleep stages", "Bed and wake times", "What affects your recovery", "Fitness age"]) {
+  await page.locator(".chart-card", { hasText: t }).first().screenshot({ path: join(OUT, `16-${t.toLowerCase().replace(/\s+/g, "-")}.png`) });
+}
 await go("#body");
 const mIn = page.locator(".card.form input[type=number]");
 await mIn.nth(0).fill("49.5"); await mIn.nth(1).fill("42"); await mIn.nth(2).fill("15.25"); await mIn.nth(3).fill("34");
@@ -680,7 +753,10 @@ const countAll = (pg) => pg.evaluate(async () => {
   const n = (st) => new Promise((r) => { const q = db.transaction(st).objectStore(st).count(); q.onsuccess = () => r(q.result); });
   const plans = await new Promise((r) => { const q = db.transaction("kv").objectStore("kv").get("planEdits"); q.onsuccess = () => r(q.result); });
   const ms = await new Promise((r) => { const q = db.transaction("kv").objectStore("kv").get("measurements"); q.onsuccess = () => r(q.result); });
-  const out = { sets: await n("sets"), activities: await n("activities"), health: await n("health"), measurements: (ms || []).length, plans: Object.keys(plans || {}).filter((k) => plans[k]).sort() };
+  const jn = await new Promise((r) => { const q = db.transaction("kv").objectStore("kv").get("journal"); q.onsuccess = () => r(q.result); });
+  const hs = await new Promise((r) => { const q = db.transaction("health").objectStore("health").getAll(); q.onsuccess = () => r(q.result); });
+  const out = { sets: await n("sets"), activities: await n("activities"), health: await n("health"), measurements: (ms || []).length, plans: Object.keys(plans || {}).filter((k) => plans[k]).sort(),
+    journal: Object.keys(jn || {}).length, beds: hs.filter((h) => h.bedAt && h.wakeAt).length };
   db.close(); return out;
 });
 await go("#settings");
@@ -694,7 +770,7 @@ const py = spawnSync("python3", ["-c", "import sys,zipfile,csv,io,json; z=zipfil
 if (py.status === 0) {
   const listing = JSON.parse(py.stdout);
   const names = Object.keys(listing).map((n) => n.replace(/_\d{4}-\d{2}-\d{2}\.csv$/, ""));
-  ok(["workout_lifts", "workout_activities", "workout_health", "workout_bodyweight", "workout_measurements", "workout_plans"].every((n) => names.includes(n)), `zip opens with Python and holds 6 CSVs (${names.join(", ")})`);
+  ok(["workout_lifts", "workout_activities", "workout_health", "workout_bodyweight", "workout_measurements", "workout_plans", "workout_journal"].every((n) => names.includes(n)), `zip opens with Python and holds 7 CSVs (${names.join(", ")})`);
   const rowsOf = (prefix) => listing[Object.keys(listing).find((n) => n.startsWith(prefix))] - 1;
   ok(rowsOf("workout_lifts") === before7.sets && rowsOf("workout_activities") === before7.activities && rowsOf("workout_health") === before7.health,
     `CSV rows match the phone: ${rowsOf("workout_lifts")} sets, ${rowsOf("workout_activities")} activities, ${rowsOf("workout_health")} Health days`);
@@ -717,6 +793,7 @@ const after7 = await countAll(pR);
 ok(after7.sets === before7.sets && after7.activities === before7.activities && after7.health === before7.health && after7.measurements === before7.measurements && before7.measurements > 0,
   `restore on an empty phone brings everything back (${after7.sets} sets, ${after7.activities} activities, ${after7.health} Health days, ${after7.measurements} measurement days)`);
 ok(before7.plans.every((n) => after7.plans.includes(n)), `plans restored (${after7.plans.join(", ")})`);
+ok(after7.journal === before7.journal && before7.journal > 10 && after7.beds === before7.beds && before7.beds > 10, `the journal and bed and wake times come back too (${after7.journal} journal days, ${after7.beds} nights)`);
 await pick([zipPath]);
 const again7 = await countAll(pR);
 ok(again7.sets === after7.sets && again7.activities === after7.activities && again7.health === after7.health, "restoring the same backup twice adds nothing");

@@ -86,14 +86,14 @@ function tableNode({ cols, rows }) {
 }
 
 // ── column chart ─────────────────────────────────────────────────
-export function columnChart({ data, fmt = (v) => String(v), height = 150, target = null, targetLabel = "", partialLast = false, xLabel = (d) => d.label }) {
+export function columnChart({ data, fmt = (v) => String(v), height = 150, target = null, targetLabel = "", partialLast = false, xLabel = (d) => d.label, max = null }) {
   const host = el("div", { class: "chart" });
   requestAnimationFrame(() => draw());
   function draw() {
     const width = W(host), m = { l: 34, r: 8, t: 16, b: 20 };
     const iw = width - m.l - m.r, ih = height - m.t - m.b;
-    const vmax = niceMax(Math.max(...data.map((d) => d.value || 0), target || 0, 0.0001));
-    const y = (v) => m.t + ih - (v / vmax) * ih;
+    const vmax = max || niceMax(Math.max(...data.map((d) => d.value || 0), target || 0, 0.0001));
+    const y = (v) => m.t + ih - (Math.min(v, vmax) / vmax) * ih;
     const band = iw / data.length, bw = Math.min(24, band * 0.62);
     const root = svg("svg", { viewBox: `0 0 ${width} ${height}`, width: "100%", height, role: "img", "aria-label": "Column chart" });
     for (const v of [0, vmax / 2, vmax]) {
@@ -104,7 +104,7 @@ export function columnChart({ data, fmt = (v) => String(v), height = 150, target
     data.forEach((d, i) => {
       const x = m.l + band * i + (band - bw) / 2, v = d.value || 0, h = Math.max(0, y(0) - y(v));
       const last = i === data.length - 1;
-      const cls = `bar ${last && partialLast ? "bar-partial" : ""} ${d.dim ? "bar-dim" : ""}`;
+      const cls = `bar ${last && partialLast ? "bar-partial" : ""} ${d.dim ? "bar-dim" : ""} ${d.cls || ""}`;
       if (h > 0) root.appendChild(svg("path", { d: colPath(x, y(v), bw, h), class: cls }));
       const hit = svg("rect", { x: m.l + band * i, y: m.t, width: band, height: ih, class: "hit", "data-tip": "1", tabindex: "0",
         "aria-label": `${xLabel(d)}: ${fmt(v)}` });
@@ -124,6 +124,103 @@ export function columnChart({ data, fmt = (v) => String(v), height = 150, target
 }
 
 function rectEvt(node) { const r = node.getBoundingClientRect(); return { clientX: r.left + r.width / 2, clientY: r.top + 10 }; }
+
+// ── stacked columns (sleep stages per night) ──────────────────────
+/** keys: [{name, cls}] bottom → top; data: [{label, parts: [v per key], tip}]. A 2px gap between segments; legend below. */
+export function stackedColumns({ data, keys, fmt = (v) => String(v), height = 150, max = null }) {
+  const host = el("div", { class: "chart" });
+  requestAnimationFrame(() => draw());
+  function draw() {
+    const width = W(host), m = { l: 34, r: 8, t: 12, b: 20 };
+    const iw = width - m.l - m.r, ih = height - m.t - m.b;
+    const totals = data.map((d) => d.parts.reduce((a, v) => a + (v || 0), 0));
+    const vmax = max || niceMax(Math.max(...totals, 0.0001));
+    const y = (v) => m.t + ih - (Math.min(v, vmax) / vmax) * ih;
+    const band = iw / data.length, bw = Math.min(22, band * 0.62);
+    const root = svg("svg", { viewBox: `0 0 ${width} ${height}`, width: "100%", height, role: "img", "aria-label": `Stacked columns: ${keys.map((k) => k.name).join(", ")}` });
+    for (const v of [0, vmax / 2, vmax]) {
+      root.appendChild(svg("line", { x1: m.l, x2: width - m.r, y1: y(v), y2: y(v), class: "grid" }));
+      root.appendChild(svg("text", { x: m.l - 6, y: y(v) + 3.5, class: "tick", "text-anchor": "end" }, fmt(v, true)));
+    }
+    const every = Math.ceil(data.length / 6);
+    data.forEach((d, i) => {
+      const x = m.l + band * i + (band - bw) / 2;
+      const top = d.parts.reduce((t, v, k) => (v > 0 ? k : t), -1);
+      let acc = 0;
+      d.parts.forEach((v, k) => {
+        if (!(v > 0)) return;
+        const y0 = y(acc), y1 = y(acc + v);
+        acc += v;
+        if (k === top) root.appendChild(svg("path", { d: colPath(x, y1, bw, y0 - y1), class: `bar ${keys[k].cls}` }));
+        else root.appendChild(svg("rect", { x, y: y1 + 2, width: bw, height: Math.max(0, y0 - y1 - 2), class: `bar ${keys[k].cls}` }));
+      });
+      const hit = svg("rect", { x: m.l + band * i, y: m.t, width: band, height: ih, class: "hit", "data-tip": "1", tabindex: "0", "aria-label": `${d.label}: ${fmt(totals[i])}` });
+      const show = (e) => showTip(e.type === "focus" ? rectEvt(hit) : e, [...keys.map((k, j) => (d.parts[j] > 0 ? { value: fmt(d.parts[j]), label: k.name, key: k.cls } : null)).filter(Boolean), { value: fmt(totals[i]), label: d.tip || d.label }]);
+      hit.addEventListener("pointerdown", show); hit.addEventListener("pointermove", show); hit.addEventListener("focus", show);
+      root.appendChild(hit);
+      if ((data.length - 1 - i) % every === 0) root.appendChild(svg("text", { x: x + bw / 2, y: height - 5, class: "tick", "text-anchor": "middle" }, d.label));
+    });
+    clear(host).appendChild(root);
+    host.appendChild(el("div", { class: "legend" }, keys.map((k) => el("span", { class: "legend-item" }, el("span", { class: `legend-swatch ${k.cls}` }), k.name))));
+  }
+  return host;
+}
+
+// ── bed-to-wake windows (sleep timing) ────────────────────────────
+/** nights: [{date, bed, wake}] in minutes from midnight (bed negative before it); evening at the top. clock(min) → "10:50 PM". */
+export function sleepWindows({ nights, clock, height = 180 }) {
+  const host = el("div", { class: "chart" });
+  requestAnimationFrame(() => draw());
+  function draw() {
+    if (!nights.length) { clear(host).appendChild(el("p", { class: "empty" }, "No data yet.")); return; }
+    const width = W(host), m = { l: 58, r: 8, t: 8, b: 20 };
+    const iw = width - m.l - m.r, ih = height - m.t - m.b;
+    const y0 = Math.floor((Math.min(...nights.map((n) => n.bed)) - 30) / 60) * 60, y1 = Math.ceil((Math.max(...nights.map((n) => n.wake)) + 30) / 60) * 60;
+    const Y = (v) => m.t + ((v - y0) / (y1 - y0)) * ih;
+    const root = svg("svg", { viewBox: `0 0 ${width} ${height}`, width: "100%", height, role: "img", "aria-label": "Bedtime and wake time each night" });
+    const step = (y1 - y0) / 60 > 9 ? 180 : 120;
+    for (let v = Math.ceil(y0 / step) * step; v <= y1; v += step) {
+      root.appendChild(svg("line", { x1: m.l, x2: width - m.r, y1: Y(v), y2: Y(v), class: "grid" }));
+      root.appendChild(svg("text", { x: m.l - 6, y: Y(v) + 3.5, class: "tick", "text-anchor": "end" }, clock(v)));
+    }
+    const sorted = (k) => nights.map((n) => n[k]).sort((a, b) => a - b), mid = (a) => a[Math.floor(a.length / 2)];
+    for (const [v, label] of [[mid(sorted("bed")), "usual bed"], [mid(sorted("wake")), "usual wake"]]) {
+      root.appendChild(svg("line", { x1: m.l, x2: width - m.r, y1: Y(v), y2: Y(v), class: "ref" }));
+      root.appendChild(svg("text", { x: width - m.r, y: Y(v) - 4, class: "tick", "text-anchor": "end" }, label));
+    }
+    const band = iw / nights.length, bw = Math.min(12, band * 0.5), every = Math.ceil(nights.length / 6);
+    nights.forEach((n, i) => {
+      const x = m.l + band * i + (band - bw) / 2;
+      root.appendChild(svg("rect", { x, y: Y(n.bed), width: bw, height: Math.max(2, Y(n.wake) - Y(n.bed)), rx: Math.min(4, bw / 2), class: "bar" }));
+      const hit = svg("rect", { x: m.l + band * i, y: m.t, width: band, height: ih, class: "hit", "data-tip": "1", tabindex: "0", "aria-label": `${fmtShort(n.date)}: ${clock(n.bed)} to ${clock(n.wake)}` });
+      const show = (e) => showTip(e.type === "focus" ? rectEvt(hit) : e, [{ value: `${clock(n.bed)} → ${clock(n.wake)}`, label: fmtShort(n.date) }]);
+      hit.addEventListener("pointerdown", show); hit.addEventListener("pointermove", show); hit.addEventListener("focus", show);
+      root.appendChild(hit);
+      if ((nights.length - 1 - i) % every === 0) root.appendChild(svg("text", { x: x + bw / 2, y: height - 5, class: "tick", "text-anchor": "middle" }, `${+n.date.slice(5, 7)}/${+n.date.slice(8)}`));
+    });
+    clear(host).appendChild(root);
+  }
+  return host;
+}
+
+// ── zone calendar (recovery by day) ───────────────────────────────
+/** A month-style grid colored by zone. days: Map(date → {value, level}); legend: [{level, label}]. Each cell shows its value. */
+export function zoneCalendar({ days, weeks = 5, end, legend = [] }) {
+  const endDate = parseDate(end);
+  const mon = new Date(endDate); mon.setDate(mon.getDate() - ((mon.getDay() + 6) % 7) - (weeks - 1) * 7);
+  const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const grid = el("div", { class: "zone-cal", role: "grid", "aria-label": "Recovery by day" },
+    ["M", "T", "W", "T", "F", "S", "S"].map((t) => el("span", { class: "zc-head", "aria-hidden": "true" }, t)));
+  for (let i = 0; i < weeks * 7; i++) {
+    const d = new Date(mon); d.setDate(mon.getDate() + i);
+    const key = iso(d), v = days.get(key), future = d > endDate;
+    const cell = el("span", { class: `zc ${v ? `zc-${v.level}` : future ? "zc-future" : "zc-none"}`, role: "gridcell", "aria-label": `${fmtShort(key)}: ${v ? v.value : "no score"}` },
+      el("span", { class: "zc-day" }, String(d.getDate())), v ? el("span", { class: "zc-val" }, String(v.value)) : null);
+    if (v) attachTip(cell, () => [{ value: String(v.value), label: `${fmtShort(key)}${v.tip ? ` · ${v.tip}` : ""}` }]);
+    grid.appendChild(cell);
+  }
+  return el("div", { class: "chart" }, grid, legend.length ? el("div", { class: "legend" }, legend.map((l) => el("span", { class: "legend-item" }, el("span", { class: `legend-swatch zc-${l.level}` }), l.label))) : null);
+}
 
 // ── line chart (dates on x) ───────────────────────────────────────
 export function lineChart({ series, height = 150, fmt = (v) => String(v), band = null, ref = null, yPad = 0.08, legend = series.length > 1, domain = null, minSpan = 0 }) {

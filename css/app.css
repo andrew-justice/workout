@@ -612,6 +612,53 @@ a.card.review-link { display: flex; align-items: center; gap: 12px; color: var(-
 .card.pm5 ol.steps { margin: 6px 0 8px; padding-left: 20px; }
 .card.pm5 ol.steps li { margin: 4px 0; }
 
+/* 2.4: sleep and strain dials, journal, sleep charts, recovery calendar, tag effects */
+.dial-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.dial { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.dial-ring { --c: var(--muted); flex: none; width: 54px; height: 54px; border-radius: 50%; display: grid; place-items: center;
+  background: conic-gradient(var(--c) calc(var(--p, 0) * 1%), var(--paper-2) 0); }
+.dial-ring.lvl-good { --c: var(--good); }
+.dial-ring.lvl-warn { --c: var(--warn); }
+.dial-ring.lvl-bad { --c: var(--bad); }
+.dial-ring.strain { --c: var(--accent); }
+.dial-num { width: 42px; height: 42px; border-radius: 50%; background: var(--card); display: grid; place-items: center;
+  font: 800 16px/1 var(--font-body); font-variant-numeric: tabular-nums; color: var(--ink); }
+.dial-label { font-weight: 800; font-size: 14px; }
+.dial-sub { font-size: 12px; color: var(--muted); }
+.card.dials p { margin: 10px 0 0; }
+.bedtime { display: flex; gap: 8px; align-items: flex-start; }
+.bedtime .ico { width: 18px; height: 18px; flex: none; margin-top: 1px; color: var(--accent); }
+.card.journal .card-title { margin: 2px 0 8px; }
+.tag-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+svg .bar.st-deep { fill: var(--accent); }
+svg .bar.st-rem { fill: color-mix(in srgb, var(--accent) 62%, var(--card)); }
+svg .bar.st-core { fill: color-mix(in srgb, var(--accent) 32%, var(--card)); }
+svg .bar.st-awake { fill: color-mix(in srgb, var(--muted) 45%, var(--card)); }
+.legend-swatch.st-deep, .tip-key.st-deep { background: var(--accent); }
+.legend-swatch.st-rem, .tip-key.st-rem { background: color-mix(in srgb, var(--accent) 62%, var(--card)); }
+.legend-swatch.st-core, .tip-key.st-core { background: color-mix(in srgb, var(--accent) 32%, var(--card)); }
+.legend-swatch.st-awake, .tip-key.st-awake { background: color-mix(in srgb, var(--muted) 45%, var(--card)); }
+svg .bar.bar-good { fill: var(--good); }
+svg .bar.bar-warn { fill: var(--warn); }
+svg .bar.bar-bad { fill: var(--bad); }
+.mini-label { margin: 6px 0 -4px; font-size: 11px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.zone-cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.zc-head { text-align: center; font-size: 11px; font-weight: 700; color: var(--muted); }
+.zc { aspect-ratio: 1; border-radius: 7px; display: flex; flex-direction: column; align-items: center; justify-content: center; background: var(--paper-2); min-width: 0; }
+.zc-day { font-size: 10px; color: var(--muted); line-height: 1; }
+.zc-val { font: 800 14px/1.1 var(--font-body); font-variant-numeric: tabular-nums; color: var(--ink); }
+.zc-good, .legend-swatch.zc-good { background: color-mix(in srgb, var(--good) 26%, var(--card)); }
+.zc-warn, .legend-swatch.zc-warn { background: color-mix(in srgb, var(--warn) 28%, var(--card)); }
+.zc-bad, .legend-swatch.zc-bad { background: color-mix(in srgb, var(--bad) 24%, var(--card)); }
+.zc-future { background: transparent; border: 1px dashed var(--line); }
+.effects { display: grid; gap: 12px; }
+.eff-head { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.eff-bar { position: relative; height: 10px; margin: 6px 0 4px; border-radius: 5px; background: var(--paper-2); overflow: hidden; }
+.eff-bar::after { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--ink-soft); }
+.eff-fill { position: absolute; top: 0; bottom: 0; }
+.eff-fill.neg { right: 50%; background: var(--bad); border-radius: 5px 0 0 5px; }
+.eff-fill.pos { left: 50%; background: var(--good); border-radius: 0 5px 5px 0; }
+
 @media (min-width: 700px) {
   .page-title { font-size: 40px; }
   .tiles.four { gap: 10px; }

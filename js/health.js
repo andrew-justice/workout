@@ -198,11 +198,14 @@ export function aggregate(lists) {
     if (cur && smp.a - cur.end <= 2 * 3600 * 1000) { cur.items.push(smp); if (smp.b > cur.end) cur.end = smp.b; }
     else sessions.push({ start: smp.a, end: smp.b, items: [smp] });
   }
-  const nights = new Map();
+  const nights = new Map(), mains = new Map();
+  const asleepIn = (sess) => unionMinutes(sess.items.filter((x) => x.stage !== "awake" && x.stage !== "inbed"));
   for (const sess of sessions) {
     const night = localDate(sess.end);
     if (!nights.has(night)) nights.set(night, []);
     nights.get(night).push(...sess.items);
+    // The night's main session (not a nap) gives bedtime and wake time.
+    if (!mains.has(night) || asleepIn(sess) > asleepIn(mains.get(night))) mains.set(night, sess);
   }
   for (const [d, items] of nights) {
     const of = (st) => items.filter((x) => x.stage === st);
@@ -216,6 +219,7 @@ export function aggregate(lists) {
     Object.assign(row(d), {
       sleepMin: Math.round(asleep), deepMin: Math.round(deep * k), remMin: Math.round(rem * k), coreMin: Math.round(core * k),
       awakeMin: Math.round(unionMinutes(of("awake"))),
+      bedAt: +mains.get(d).start, wakeAt: +mains.get(d).end,
     });
   }
   return { days: [...byDay.values()].sort((a, b) => a.date.localeCompare(b.date)), notes };

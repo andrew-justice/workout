@@ -1,12 +1,15 @@
 // today.js — the daily screen: readiness, today's sessions, the week, last run, coach notes, data pipes.
-import { el, today, fmtLong, addDays, weekStart, DOW, relDay, mi, fmtDur, pace, paceFromSpeed, sheet, emit, signed, fmtDay, parseDate, daysBetween, weekday, round, toast, timeAgo } from "../util.js";
+import { el, clear, today, fmtLong, addDays, weekStart, DOW, relDay, mi, fmtDur, pace, paceFromSpeed, sheet, emit, signed, fmtDay, parseDate, daysBetween, weekday, round, toast, timeAgo, fmtNum } from "../util.js";
 import { state } from "../store.js";
 import { kv } from "../db.js";
 import { loadAll, setCheck, streamsFor } from "../data.js";
 import { sessionsFor, planStatus, plannedRunMinutes, PLAN, weekFor } from "../plans/run-plan.js";
 import { readiness, completion, analyzeRun, coachNotes, weekly, isRun, liftInsights } from "../analytics.js";
 import { section, icon, statusChip, gradeChip, statTile, KIND_ICON, emptyState } from "./common.js";
-import { recoveryScore, trainingContext, runLoadRatio } from "../insights.js";
+import { recoveryScore, trainingContext, runLoadRatio, strainOf, strainTarget, personalRates, plannedLoad, matchLifts } from "../insights.js";
+import { sleepNights, bedtimePlan, clockText } from "../sleep.js";
+import { usualStarts } from "../weather.js";
+import { TAGS, getJournal, setJournalDay } from "../journal.js";
 import { missedKeyRuns, moveTargets, moveSession, swapSession, suggestAdjustments } from "../plans/adapt.js";
 import { cachedForecast, refreshForecast, weatherFlags, spanText } from "../weather.js";
 import { sparkline } from "../charts.js";
@@ -46,6 +49,8 @@ export async function render(root) {
   const ctx = trainingContext(data, s, d, 30);
   const rd = readiness(data.days, data.acts, d, s);
   root.appendChild(readinessCard(data, d, ctx, rd));
+  const dials = sleepStrainCard(data, d, ctx);
+  if (dials) root.appendChild(dials);
   const moved = adaptCard(data, d);
   if (moved) root.appendChild(moved);
 
@@ -66,6 +71,7 @@ export async function render(root) {
   }
   if (!sess.length) list.appendChild(emptyState(ps.state === "on" ? "Nothing prescribed today." : "No plan for today."));
   root.appendChild(section("Today", list));
+  root.appendChild(journalCard(await getJournal(), d));
 
   // Sundays and Mondays: the week in review.
   if (weekday(d) === 6 || weekday(d) === 0) {
@@ -121,6 +127,55 @@ export async function render(root) {
   }
 
   root.appendChild(await pipesRow(data));
+}
+
+/** Last night's sleep score and tonight's bedtime; today's strain so far against a target set by this morning's recovery. */
+function sleepStrainCard(data, d, ctx) {
+  const s = state.settings;
+  const strainOn = (day) => strainOf(ctx.loads.get(day) || 0);
+  const nights = sleepNights(data.days, strainOn, s, addDays(d, -13), d);
+  const last = nights.at(-1)?.date === d ? nights.at(-1) : null;
+  const rs = recoveryScore(data.days, data.acts, d, s, ctx.form);
+  if (!nights.length && !rs) return null;
+  const target = strainTarget(rs?.level), now = strainOn(d);
+  const rates = personalRates(data.acts, ctx.rest, ctx.max, d, s, matchLifts(data.acts, data.sets).byAct);
+  const planned = strainOf(plannedLoad(sessionsFor(d), rates));
+  const tomorrow = addDays(d, 1), run = sessionsFor(tomorrow).find((x) => x.kind === "run" || x.kind === "race");
+  const starts = usualStarts(data.acts, d);
+  const plan = bedtimePlan(data.days, nights, Math.max(now, planned), s, { date: d, runStart: run ? (weekday(tomorrow) >= 5 ? starts.weekend : starts.weekday) : null });
+  const dial = (cls, p, num, label, sub) => el("div", { class: "dial" },
+    el("div", { class: `dial-ring ${cls}`, style: { "--p": String(Math.round(p)) }, role: "img", "aria-label": `${label} ${num}` }, el("span", { class: "dial-num" }, num)),
+    el("div", {}, el("div", { class: "dial-label" }, label), el("div", { class: "dial-sub" }, sub)));
+  return el("section", { class: "card dials" },
+    el("div", { class: "dial-row" },
+      last ? dial(`lvl-${last.level}`, last.score, String(last.score), "Sleep", `${hm(last.slept)} of ${hm(last.need)} needed`)
+        : dial("", 0, "—", "Sleep", "No sleep for last night yet"),
+      dial("strain", (now / 21) * 100, fmtNum(now, 1), "Strain", target ? `Target ${target.lo}–${target.hi}` : "So far today")),
+    target ? el("p", { class: "small" }, `${target.label} day: aim for strain ${target.lo}–${target.hi}. Today's plan comes to about ${fmtNum(planned, 0)}.`) : null,
+    el("p", { class: "small bedtime" }, icon("moon"), el("span", {}, `Tonight: in bed by `, el("strong", {}, clockText(plan.bed)), ` for ${hm(plan.need)} of sleep, up at ${clockText(plan.wake)}${plan.forRun ? " for tomorrow's run" : ""}.${plan.debt ? ` That includes ${plan.debt} min of recent sleep debt.` : ""}`)),
+    last ? el("p", { class: "muted small" }, last.parts.map((x) => `${x.label} ${x.score}`).join(" · ")) : null);
+}
+
+/** The daily check-in: tap what applies to the day (yesterday before noon). */
+function journalCard(journal, d) {
+  let day = new Date().getHours() < 12 ? addDays(d, -1) : d;
+  const card = el("section", { class: "card journal" });
+  const save = async (tags) => { Object.assign(journal, await setJournalDay(day, tags)); draw(); };
+  const draw = () => {
+    clear(card);
+    const tags = journal[day];
+    card.append(
+      el("div", { class: "row gap" }, el("div", { class: "grow" }, el("div", { class: "eyebrow" }, "Journal"), el("h3", { class: "card-title" }, day === d ? "Today" : "Yesterday")),
+        el("button", { class: "link-btn", onclick: () => { day = day === d ? addDays(d, -1) : d; draw(); } }, day === d ? "Log yesterday" : "Log today")),
+      el("div", { class: "tag-chips" }, TAGS.map(([k, label]) => el("button", { class: `chip ${tags?.includes(k) ? "on" : ""}`, "aria-pressed": String(!!tags?.includes(k)),
+        onclick: () => { const cur = new Set(tags || []); if (cur.has(k)) cur.delete(k); else cur.add(k); save([...cur]); } }, label))),
+      el("div", { class: "row gap wrap" },
+        el("span", { class: "muted small grow" }, tags ? (tags.length ? `Logged ${tags.length} for ${day === d ? "today" : "yesterday"}.` : "Logged: nothing to note.") : "Tap what applies."),
+        tags ? null : el("button", { class: "btn small outline", onclick: () => save([]) }, "Nothing to note")),
+      el("p", { class: "muted small" }, "After a few weeks, Stats → Recovery shows what each one does to the next morning."));
+  };
+  draw();
+  return card;
 }
 
 function readinessCard(data, d, ctx, r) {
