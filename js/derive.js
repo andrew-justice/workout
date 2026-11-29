@@ -4,10 +4,10 @@
 import { activities as actDB, streams as streamDB, health as healthDB } from "./db.js";
 import { state } from "./store.js";
 import { median } from "./util.js";
-import { isRun, categorize } from "./analytics.js";
+import { isRun, categorize, decoupling } from "./analytics.js";
 import { trimp, streamTrimp, streamEfficiency, avgEfficiency, intervalRecovery, isEasyRun, LOAD_PER_MIN, restingBase } from "./insights.js";
 
-const V = 1;
+const V = 2; // 2.5 adds heart-rate drift
 const signature = (rest) => { const s = state.settings; return `${V}|${s.maxHR}|${Math.round(rest / 2) * 2}|${s.thrLo}|${s.easyCap}`; };
 
 export function deriveOne(a, st, rest) {
@@ -18,7 +18,7 @@ export function deriveOne(a, st, rest) {
   const strides = (st?.cad || []).filter((c) => c > 65); // running strides, not walk breaks
   const cad = run ? (strides.length > 20 ? median(strides) * 2 : a.cadence ? a.cadence * 2 : null) : null;
   return { sig: signature(rest), stream: !!st, load: Math.round(load * 10) / 10, ef: ef ? Math.round(ef * 1000) / 1000 : null,
-    hrr: run && st ? intervalRecovery(st, s) : null, cad: cad ? Math.round(cad) : null };
+    hrr: run && st ? intervalRecovery(st, s) : null, cad: cad ? Math.round(cad) : null, drift: run && st ? decoupling(st) : null };
 }
 
 /** Bring derived numbers up to date. `ids` + `force` redo specific activities (e.g. a stream just arrived). Returns the number changed. */

@@ -11,6 +11,9 @@ import { unlock } from "../audio.js";
 import { stepper, autocomplete, icon, emptyState } from "./common.js";
 import { sparkline, hbars } from "../charts.js";
 import { setCheck, loadAll } from "../data.js";
+import { trainingContext } from "../insights.js";
+import { prConditions } from "../labday.js";
+import { liftPrTargets } from "../lab.js";
 
 let history = new Map();   // canon name → per-date history (before this session)
 let bests = new Map();
@@ -66,6 +69,15 @@ export async function startSession(planName, dayName, { setsOverride = null, pla
   const level = await readyLevel().catch(() => null);
   if (level) state.activeSession.ready = { level, on: true };
   const inc = +state.settings.weightIncrement || 5;
+  // PR window (2.5): on a day that lines up, each lift with a PR in reach says what it is.
+  const prs = new Map();
+  if (!level) {
+    try {
+      const data = await loadAll();
+      if (prConditions(data, trainingContext(data, state.settings, today(), 45)).open)
+        for (const t of liftPrTargets(data.sets, day, { date: today(), snapshot: state.snapshot, inc, equipFor })) prs.set(canon(t.exercise), t);
+    } catch (e) { console.warn("[pr window]", e); }
+  }
   state.activeSession.exercises = [...day].sort((a, b) => (a.order ?? 99) - (b.order ?? 99)).map((it, i) => {
     const warm = isWarmup(it.exercise);
     const planned = parseInt(it.targetSets, 10) || 3;
@@ -81,7 +93,7 @@ export async function startSession(planName, dayName, { setsOverride = null, pla
       alt = { full: { n, target: tgt }, trim: { n: trimSets(n, level), target: tt } };
     }
     const use = alt ? alt.trim : { n, target: tgt };
-    return { ...it, warm, open: i === (warm ? 1 : 0) || (i === 1 && day.length > 1 && isWarmup(day[0].exercise)), target: use.target, alt,
+    return { ...it, warm, open: i === (warm ? 1 : 0) || (i === 1 && day.length > 1 && isWarmup(day[0].exercise)), target: use.target, alt, pr: prs.get(canon(it.exercise)) || null,
       sets: Array.from({ length: use.n }, () => blankSet(weightStr(use.target, it))) };
   });
   const first = state.activeSession.exercises.findIndex((e) => !e.warm);
@@ -180,6 +192,8 @@ function exerciseCard(ex, idx, root) {
   if (last) body.appendChild(el("p", { class: "ex-last" }, el("span", { class: "label-inline" }, "Last"),
     `${last.sets.map((x) => `${fmtNum(+x.weight)}×${x.reps}`).join("  ")} · ${last.date.slice(5).replace("-", "/")}`));
   if (ex.target) body.appendChild(el("p", { class: `ex-target ${ex.target.up ? "up" : ""}` }, el("span", { class: "label-inline" }, "Today"), ex.target.text));
+  if (ex.pr && !(state.activeSession.ready?.on)) body.appendChild(el("p", { class: "ex-pr" }, icon("trophy"),
+    el("span", {}, el("strong", {}, "PR window: "), `${fmtNum(ex.pr.weight)} × ${ex.pr.reps} on the last set beats ${ex.pr.best ? `your ${ex.pr.best} at ${fmtNum(ex.pr.weight)}` : `your best estimated max (${Math.round(ex.pr.bestE1rm)})`}.`)));
   if (hist.length >= 2) body.appendChild(el("div", { class: "ex-spark" }, sparkline(hist.slice(-8).map((h) => h.e1rm || Math.max(...h.sets.map((x) => (+x.weight || 0) * (1 + Math.min(+x.reps, 20) / 30))))),
     el("span", { class: "muted small" }, "est. 1RM, last sessions")));
   const range = parseRepRange(ex.targetReps);

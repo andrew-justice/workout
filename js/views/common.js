@@ -1,5 +1,5 @@
-// common.js — shared UI bits: icons, chips, stat tiles, autocomplete, steppers.
-import { el, clear } from "../util.js";
+// common.js — shared UI bits: icons, chips, stat tiles, card headers, rings, autocomplete, steppers.
+import { el, svg, clear } from "../util.js";
 
 const I = (d, extra = "") => `<svg viewBox="0 0 24 24" aria-hidden="true" ${extra}><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</g></svg>`;
 export const ICON = {
@@ -30,11 +30,37 @@ export const ICON = {
   watch: I('<rect x="7" y="6" width="10" height="12" rx="3"/><path d="M9 6l.7-3h4.6l.7 3M9 18l.7 3h4.6l.7-3M12 9.5V12l1.5 1"/>'),
   info: I('<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>'),
   alert: I('<path d="M12 3 2.5 20h19z"/><path d="M12 10v4.5M12 17.5v.5"/>'),
+  trophy: I('<path d="M8 4h8v5.5a4 4 0 0 1-8 0z"/><path d="M8 6H5.5a3 3 0 0 0 3 4.2M16 6h2.5a3 3 0 0 1-3 4.2M12 13.5V17M8.5 20.5h7M9.5 17h5v3.5h-5z"/>'),
+  flask: I('<path d="M9.5 3.5h5M10.5 3.5v6.2L5.2 18.8A1.6 1.6 0 0 0 6.6 21h10.8a1.6 1.6 0 0 0 1.4-2.2l-5.3-9.1V3.5"/><path d="M7.6 15h8.8"/>'),
+  flame: I('<path d="M12 21c-3.8 0-6.5-2.7-6.5-6.3 0-3.5 2.4-5.4 3.7-8.4.5 1.9 1.5 3 2.6 3.7.4-2.5 1.4-4.8 3.3-6.5.3 3.2 3.4 5.6 3.4 10.6 0 4-2.7 6.9-6.5 6.9z"/>'),
+  cloud: I('<path d="M7 18.5h10.3a4 4 0 0 0 .7-7.9A6 6 0 0 0 6.6 9 4.8 4.8 0 0 0 7 18.5z"/>'),
+  pencil: I('<path d="M4.5 19.5 5.6 15 15.8 4.8a1.8 1.8 0 0 1 2.6 0l.8.8a1.8 1.8 0 0 1 0 2.6L9 18.4z"/><path d="m14 6.6 3.4 3.4"/>'),
+  route: I('<circle cx="6" cy="18" r="2"/><circle cx="18" cy="6" r="2"/><path d="M8 18h7.5a3.5 3.5 0 0 0 0-7h-7a3.5 3.5 0 0 1 0-7H16"/>'),
 };
 
 export const icon = (name, cls = "") => el("span", { class: `ico ${cls}`, html: ICON[name] || "" });
 
 export const KIND_ICON = { run: "run", race: "flag", lift: "lift", erg: "erg", fplus: "yoga", walk: "walk", mobility: "yoga", other: "wave" };
+/** Each kind of session's category color (see the c-* classes in app.css). */
+export const KIND_CAT = { run: "run", race: "run", lift: "lift", erg: "erg", fplus: "mobility", walk: "walk", mobility: "mobility", other: "other" };
+
+/** Apple Health-style card header: the category's icon and name in its color, something small on the right. */
+export function cardHead(cat, label, right = null, ic = null) {
+  const ICONS = { heart: "heart", sleep: "moon", strain: "flame", run: "run", lift: "lift", erg: "erg", weather: "cloud", journal: "pencil", pr: "trophy",
+    lab: "flask", review: "stats", walk: "walk", mobility: "yoga", other: "wave" };
+  return el("div", { class: `card-head c-${cat}` }, icon(ic || ICONS[cat] || "info"), el("span", { class: "card-head-label" }, label),
+    right ? el("span", { class: "card-head-right" }, right) : null);
+}
+
+/** A progress ring with round caps (0–100), its number in the middle. */
+export function ring(pct, num, { size = 58, w = 6, cls = "", label = "" } = {}) {
+  const r = (size - w) / 2, c = 2 * Math.PI * r, p = Math.max(0, Math.min(100, pct || 0)) / 100, mid = size / 2;
+  return el("div", { class: `ring ${cls}`, style: { width: `${size}px`, height: `${size}px` }, role: "img", "aria-label": label },
+    svg("svg", { viewBox: `0 0 ${size} ${size}`, width: size, height: size, "aria-hidden": "true" },
+      svg("circle", { class: "ring-track", cx: mid, cy: mid, r, "stroke-width": w }),
+      p > 0 ? svg("circle", { class: "ring-fill", cx: mid, cy: mid, r, "stroke-width": w, "stroke-dasharray": `${(c * p).toFixed(2)} ${c.toFixed(2)}`, transform: `rotate(-90 ${mid} ${mid})` }) : null),
+    num);
+}
 
 /** Status chip: color + icon + label (never color alone). */
 export function statusChip(level, label) {

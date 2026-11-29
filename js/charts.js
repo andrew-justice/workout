@@ -386,7 +386,7 @@ export function heatCalendar({ days, weeks = 12, end, fmt = (v) => `${Math.round
 
 // ── line over a numeric x (minutes into a run) ─────────────────────
 /** points: [{x, y}] sorted by x. One series; optional reference line and band. */
-export function xyChart({ points, height = 150, xFmt = (v) => String(v), yFmt = (v) => String(v), ref = null, band = null, label = "Line chart" }) {
+export function xyChart({ points, height = 150, xFmt = (v) => String(v), yFmt = (v) => String(v), ref = null, band = null, label = "Line chart", marks = [] }) {
   const host = el("div", { class: "chart" });
   requestAnimationFrame(draw);
   function draw() {
@@ -415,6 +415,8 @@ export function xyChart({ points, height = 150, xFmt = (v) => String(v), yFmt = 
     }
     for (const v of [x0, (x0 + x1) / 2, x1]) root.appendChild(svg("text", { x: X(v), y: height - 5, class: "tick", "text-anchor": v === x0 ? "start" : v === x1 ? "end" : "middle" }, xFmt(v)));
     root.appendChild(svg("path", { d: pts.map((p, i) => `${i ? "L" : "M"}${X(p.x).toFixed(1)},${Y(p.y).toFixed(1)}`).join(""), class: "line line-accent" }));
+    // Marked points (sets on a lift's heart-rate line): a ringed dot each, with its own tooltip.
+    for (const k of marks) if (k.y != null && k.x >= x0 && k.x <= x1) root.appendChild(svg("circle", { cx: X(k.x), cy: Y(k.y), r: 4, class: "dot mark" }));
     const cross = svg("line", { x1: 0, x2: 0, y1: m.t, y2: m.t + ih, class: "cross", visibility: "hidden" });
     const dot = svg("circle", { r: 4, class: "dot line-accent", visibility: "hidden" });
     root.appendChild(cross); root.appendChild(dot);
@@ -427,7 +429,9 @@ export function xyChart({ points, height = 150, xFmt = (v) => String(v), yFmt = 
       const p = Math.abs(pts[lo2].x - vx) < Math.abs(pts[hi2].x - vx) ? pts[lo2] : pts[hi2];
       cross.setAttribute("x1", X(p.x)); cross.setAttribute("x2", X(p.x)); cross.setAttribute("visibility", "visible");
       dot.setAttribute("cx", X(p.x)); dot.setAttribute("cy", Y(p.y)); dot.setAttribute("visibility", "visible");
-      showTip(e, [{ value: yFmt(p.y), label: xFmt(p.x) }]);
+      const near = marks.filter((k) => k.y != null).sort((a, b) => Math.abs(a.x - vx) - Math.abs(b.x - vx))[0];
+      const onMark = near && Math.abs(X(near.x) - X(vx)) <= 10;
+      showTip(e, onMark ? [{ value: yFmt(near.y), label: near.label }] : [{ value: yFmt(p.y), label: xFmt(p.x) }]);
     };
     hit.addEventListener("pointerdown", onMove); hit.addEventListener("pointermove", onMove);
     hit.addEventListener("pointerleave", () => { cross.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden"); });
@@ -448,4 +452,40 @@ export function downsample(xs, ys, n = 300) {
     if (k) out.push({ x: sx / k, y: sy / k });
   }
   return out;
+}
+
+// ── route shape (no map tiles) ────────────────────────────────────
+/** Google's encoded polyline (Strava's summary_polyline) → [[lat, lng]]. */
+export function decodePolyline(str) {
+  const pts = [];
+  let i = 0, lat = 0, lng = 0;
+  while (i < (str || "").length) {
+    const delta = () => {
+      let b, shift = 0, res = 0;
+      do { b = str.charCodeAt(i++) - 63; res |= (b & 0x1f) << shift; shift += 5; } while (b >= 0x20 && i < str.length);
+      return res & 1 ? ~(res >> 1) : res >> 1;
+    };
+    lat += delta(); lng += delta();
+    pts.push([lat / 1e5, lng / 1e5]);
+  }
+  return pts;
+}
+
+/** A route drawn as its shape, fitted into w × h (north up, true proportions): the line, a start dot and a finish dot. */
+export function routeMap(poly, { w = 64, h = 64, pad = 7, label = "Route", cls = "" } = {}) {
+  const pts = decodePolyline(poly);
+  if (pts.length < 2) return null;
+  const kx = Math.cos((pts.reduce((a, p) => a + p[0], 0) / pts.length) * Math.PI / 180);
+  const xs = pts.map((p) => p[1] * kx), ys = pts.map((p) => -p[0]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  if (x1 - x0 < 1e-6 && y1 - y0 < 1e-6) return null;
+  const k = Math.min((w - 2 * pad) / (x1 - x0 || 1e-9), (h - 2 * pad) / (y1 - y0 || 1e-9));
+  const ox = (w - (x1 - x0) * k) / 2, oy = (h - (y1 - y0) * k) / 2;
+  const P = xs.map((x, i) => [ox + (x - x0) * k, oy + (ys[i] - y0) * k]);
+  const r = Math.max(2.5, Math.min(5, w / 40));
+  return svg("svg", { class: `route ${cls}`, viewBox: `0 0 ${w} ${h}`, preserveAspectRatio: "xMidYMid meet", role: "img", "aria-label": label },
+    svg("path", { class: "route-case", d: P.map((p, i) => `${i ? "L" : "M"}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join("") }),
+    svg("path", { class: "route-line", d: P.map((p, i) => `${i ? "L" : "M"}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join("") }),
+    svg("circle", { class: "route-start", cx: P[0][0].toFixed(1), cy: P[0][1].toFixed(1), r }),
+    svg("circle", { class: "route-end", cx: P.at(-1)[0].toFixed(1), cy: P.at(-1)[1].toFixed(1), r }));
 }

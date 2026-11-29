@@ -5,7 +5,7 @@ import { kv } from "../db.js";
 import { loadAll, setCheck, streamsFor } from "../data.js";
 import { sessionsFor, planStatus, watchRecipe, PLAN, phaseFor } from "../plans/run-plan.js";
 import { completion, analyzeRun, isRun, recentBests, projectRace, parseHMS, readiness } from "../analytics.js";
-import { pageHead, section, icon, statusChip, gradeChip, emptyState } from "./common.js";
+import { cardHead, pageHead, section, icon, statusChip, gradeChip, emptyState } from "./common.js";
 import { outlineNode } from "./coach.js";
 import { lineChart, chartCard } from "../charts.js";
 import { projectionTrend, raceSplits } from "../insights.js";
@@ -39,12 +39,10 @@ export function briefCard(se, date, data, { compact = false } = {}) {
   // Recovery day on a key run: offer to move it to a free day later this week instead of losing it.
   const t = swap && !st ? moveTargets(data, addDays(today(), 1), se) : null;
   const to = t ? t.best[0] || t.ok[0] : null;
-  return el("section", { class: "card brief" },
-    el("div", { class: "brief-head" },
-      el("div", {},
-        el("div", { class: "eyebrow" }, date === today() ? "Today" : date === addDays(today(), 1) ? "Tomorrow" : fmtDay(date)),
-        el("h3", { class: "card-title" }, se.title)),
-      st ? statusChip(st, st === "done" ? "Done" : "Skipped") : se.key ? el("span", { class: "chip key" }, "Key") : null),
+  return el("section", { class: "card brief c-run" },
+    cardHead("run", `${se.kind === "race" ? "Race" : "Run"} · ${date === today() ? "Today" : date === addDays(today(), 1) ? "Tomorrow" : fmtDay(date)}`,
+      st ? statusChip(st, st === "done" ? "Done" : "Skipped") : se.key ? el("span", { class: "chip key" }, "Key") : null, se.kind === "race" ? "flag" : null),
+    el("h3", { class: "card-title" }, se.title),
     el("p", { class: "brief-detail" }, se.detail),
     se.movedFrom ? el("p", { class: "muted small" }, `Moved from ${fmtDay(se.movedFrom)}.`) : null,
     swap ? el("p", { class: "callout warn" }, icon("alert"), `Readiness says recover: swap this for an easy 30–40 min at HR ≤${state.settings.easyCap}.`) : null,
@@ -134,7 +132,7 @@ function projectionCard(data) {
   const km = s.raceKm || 12;
   const per = (t) => `${pace(t / km)}/km · ${pace(t / (km / 1.609344))}/mi`;
   const card = el("section", { class: "card projection" },
-    el("div", { class: "eyebrow" }, s.raceName),
+    cardHead("pr", s.raceName || "Race", el("a", { class: "link-btn", href: "#lab" }, "What if…"), "flag"),
     el("h3", { class: "card-title" }, "Race projection"));
   if (!proj.length) {
     card.appendChild(el("p", { class: "muted" }, "Sync Strava: the projection uses your best 5K and 10K efforts from the last 120 days."));
@@ -170,7 +168,7 @@ function splitsBlock(goal, projected) {
     clear(host);
     const [label, t] = opts[pick];
     const plan = raceSplits(t, s);
-    host.appendChild(el("div", { class: "chips-row", role: "tablist", "aria-label": "Pace for" }, opts.map(([l, v], i) =>
+    host.appendChild(el("div", { class: "chips-row seg", role: "tablist", "aria-label": "Pace for" }, opts.map(([l, v], i) =>
       el("button", { class: `chip ${i === pick ? "on" : ""}`, role: "tab", "aria-selected": String(i === pick), onclick: () => { pick = i; paint(); } }, `${l} ${fmtDur(v)}`))));
     host.appendChild(el("div", { class: "table-wrap" }, el("table", { class: "data-table splits-table" },
       el("thead", {}, el("tr", {}, ["Mile", "Split", "Pace", "Clock"].map((h) => el("th", {}, h)))),

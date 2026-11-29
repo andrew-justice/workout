@@ -26,12 +26,14 @@ export async function render(root) {
   const nW = PERIODS[period];
   const from = addDays(weekStart(d), -7 * (nW - 1));
   root.appendChild(pageHead("Stats", `${fmtShort(from)} – today · tap any chart for values, or Table for the numbers`));
-  root.appendChild(el("div", { class: "chips-row", role: "tablist", "aria-label": "Period" }, Object.keys(PERIODS).map((k) =>
+  root.appendChild(el("div", { class: "chips-row seg", role: "tablist", "aria-label": "Period" }, Object.keys(PERIODS).map((k) =>
     el("button", { class: `chip ${k === period ? "on" : ""}`, role: "tab", "aria-selected": String(k === period), onclick: () => {
       period = k; try { localStorage.setItem("wt.statsPeriod", k); } catch { /* fine */ }
       root.innerHTML = ""; render(root);
     } }, k))));
 
+  root.appendChild(el("a", { class: "card lab-link", href: "#lab" }, icon("flask", "kind-ico"),
+    el("span", { class: "grow" }, el("strong", {}, "Lab"), el("span", { class: "muted small block" }, "PR window, your own fitness model, what-ifs and experiments")), icon("chev")));
   root.appendChild(el("div", { class: "chips-row jump" }, el("a", { class: "chip small on", href: "#review" }, "Weekly review"),
     [["running", "Running"], ["load", "Load"], ["recovery", "Recovery"], ["sleep", "Sleep"], ["strength", "Strength"], ["body", "Body"], ["records", "Records"]].map(([id, label]) =>
       el("button", { class: "chip small", onclick: () => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }) }, label))));

@@ -357,7 +357,7 @@ async function dataSection(root) {
   sec.appendChild(el("div", { class: "card" },
     el("p", { class: "small" }, `Everything lives in this app: ${fmtNum(n.sets)} sets, ${fmtNum(n.activities)} activities and ${fmtNum(n.health)} Health days on this phone. Nothing needs exporting.`),
     el("h4", {}, "CSV backup"),
-    el("p", { class: "muted small" }, "Saves your lifts, activities, Health days, weigh-ins, measurements and plans as CSV files that open in Excel or Numbers. Keep a copy in OneDrive now and then. Progress photos export from the Body page."),
+    el("p", { class: "muted small" }, "Saves your lifts, activities, Health days, weigh-ins, measurements, plans, journal and experiments as CSV files that open in Excel or Numbers. Keep a copy in OneDrive now and then. Progress photos export from the Body page."),
     el("p", { class: "small" }, meta ? `Last backup ${timeAgo(meta.at)} (${fmtNum(meta.sets)} sets).` : "No backup yet."),
     el("div", { class: "btn-row" },
       el("button", { class: "btn accent", onclick: async () => { await exportCsvBackup(); repaint(root); } }, "Export CSV backup"),

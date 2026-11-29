@@ -11,6 +11,24 @@ let seed = 7;
 const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
 const jitter = (x, frac) => x * (1 + (rnd() * 2 - 1) * frac);
 
+// ── route shapes (Google-encoded polylines) ─────────────────────────
+function encodePolyline(pts) {
+  const enc = (v) => { v = v < 0 ? ~(v << 1) : v << 1; let out = ""; while (v >= 0x20) { out += String.fromCharCode((0x20 | (v & 0x1f)) + 63); v >>= 5; } return out + String.fromCharCode(v + 63); };
+  let out = "", plat = 0, plng = 0;
+  for (const [lat, lng] of pts) { const a = Math.round(lat * 1e5), b = Math.round(lng * 1e5); out += enc(a - plat) + enc(b - plng); plat = a; plng = b; }
+  return out;
+}
+/** A made-up loop near a public landmark (Spokane's Riverfront Park) about `meters` around; the shape varies with k. No random draws. */
+function loopRoute(meters, k) {
+  const lat0 = 47.6608 + Math.sin(k * 1.7) * 0.004, lng0 = -117.4212 + Math.cos(k * 1.3) * 0.006;
+  const R = Math.max(150, meters / (2 * Math.PI)), pts = [];
+  for (let i = 0; i <= 48; i++) {
+    const th = (i / 48) * 2 * Math.PI, r = R * (1 + 0.28 * Math.sin(3 * th + k) + 0.12 * Math.sin(7 * th + 2 * k));
+    pts.push([lat0 + (r * Math.sin(th)) / 111320, lng0 + (r * Math.cos(th) * 1.35) / (111320 * Math.cos((lat0 * Math.PI) / 180))]);
+  }
+  return encodePolyline(pts);
+}
+
 // ── Strava activities ───────────────────────────────────────────────
 export function stravaActivities(today = new Date()) {
   const acts = [];
@@ -25,6 +43,7 @@ export function stravaActivities(today = new Date()) {
       total_elevation_gain: o.elev ?? 0, average_heartrate: o.hr ?? null, max_heartrate: o.maxHr ?? (o.hr ? o.hr + 14 : null), has_heartrate: !!o.hr,
       average_speed: o.dist ? o.dist / o.moving : 0, max_speed: o.dist ? (o.dist / o.moving) * 1.5 : 0, average_cadence: o.sport === "Run" ? 81 : null,
       suffer_score: o.suffer ?? null, workout_type: o.workoutType ?? (o.sport === "Run" ? 0 : null), trainer: !!o.trainer, device_name: "Apple Watch Ultra",
+      map: { summary_polyline: (o.sport === "Run" || o.sport === "Walk") && !o.trainer ? loopRoute(o.dist || 3000, id % 97) : "" },
       _detail: o.detail || null,
     });
   };
@@ -40,9 +59,11 @@ export function stravaActivities(today = new Date()) {
     if (ds === "2026-11-26") add({ name: "Holiday 10K", sport: "Run", start: at(2026, 11, 26, 8, 15), dist: 10020, moving: 3310, elapsed: 3315, hr: 168, maxHr: 180, elev: 50, suffer: 160, workoutType: 1,
       detail: { best_efforts: [{ name: "1 mile", distance: M_PER_MI, elapsed_time: 515, moving_time: 515 }, { name: "5k", distance: 5000, elapsed_time: 1650, moving_time: 1650 }, { name: "10k", distance: 10000, elapsed_time: 3305, moving_time: 3305 }] } });
     if (ds >= "2026-11-02" && ds <= "2026-11-24" && (dow === 1 || dow === 3)) add({ name: "Husky run-walk", sport: "Run", start: at(day.getFullYear(), day.getMonth() + 1, day.getDate(), 6, 35), dist: jitter(4300, 0.1), moving: jitter(1900, 0.08), hr: Math.round(jitter(143, 0.03)), elev: 40, suffer: 22 });
-    if (ds >= "2026-10-06" && ds < "2026-11-01" && (dow === 1 || dow === 3)) add({ name: "Easy run", sport: "Run", start: at(day.getFullYear(), day.getMonth() + 1, day.getDate(), 6, 30), dist: jitter(5200, 0.1), moving: jitter(2700, 0.08), hr: Math.round(jitter(149, 0.03)), elev: 45, suffer: 35 });
+    // Easy and long runs get a little faster through the autumn at the same heart rate (fitness building), for the Lab's model.
+    const fitter = 1 + 0.003 * Math.round((day - at(2026, 10, 1)) / 86400000);
+    if (ds >= "2026-10-06" && ds < "2026-11-01" && (dow === 1 || dow === 3)) add({ name: "Easy run", sport: "Run", start: at(day.getFullYear(), day.getMonth() + 1, day.getDate(), 6, 30), dist: jitter(5200, 0.1) * fitter, moving: jitter(2700, 0.08), hr: Math.round(jitter(149, 0.03)), elev: 45, suffer: 35 });
     if (ds >= "2026-10-10" && ds <= "2026-11-21" && dow === 5) add({ name: ds === "2026-11-21" ? "Threshold 2 × 8" : ds === "2026-11-14" ? "Fartlek 8 × 1" : "Saturday hills", sport: "Run", start: at(day.getFullYear(), day.getMonth() + 1, day.getDate(), 8, 30), dist: jitter(6400, 0.08), moving: jitter(2550, 0.05), hr: Math.round(jitter(156, 0.02)), elev: 70, suffer: 62 });
-    if (ds >= "2026-10-11" && ds <= "2026-11-29" && dow === 6 && ds !== "2026-11-29") add({ name: "Sunday long run", sport: "Run", start: at(day.getFullYear(), day.getMonth() + 1, day.getDate(), 8, 0), dist: jitter(8900, 0.06), moving: jitter(3050, 0.04), hr: Math.round(jitter(147, 0.02)), elev: 95, suffer: 58 });
+    if (ds >= "2026-10-11" && ds <= "2026-11-29" && dow === 6 && ds !== "2026-11-29") add({ name: "Sunday long run", sport: "Run", start: at(day.getFullYear(), day.getMonth() + 1, day.getDate(), 8, 0), dist: jitter(8900, 0.06) * fitter, moving: jitter(3050, 0.04), hr: Math.round(jitter(147, 0.02)), elev: 95, suffer: 58 });
     if (ds >= "2026-11-02" && (dow === 0 || dow === 2) && ds <= "2026-11-25") add({ name: "Evening Strength", sport: "WeightTraining", start: at(day.getFullYear(), day.getMonth() + 1, day.getDate(), 19, 30), moving: jitter(2600, 0.1), hr: 112 });
     if (ds >= "2026-11-03" && dow === 1 && ds <= "2026-11-24") add({ name: "BikeErg", sport: "VirtualRide", start: at(day.getFullYear(), day.getMonth() + 1, day.getDate(), 18, 45), dist: jitter(13500, 0.05), moving: 1800, hr: 128, trainer: true });
     if (ds === "2026-11-28") add({ name: "Pilates", sport: "Pilates", start: at(2026, 11, 28, 10, 0), moving: 600, hr: 92 });
@@ -66,8 +87,23 @@ export function stravaDetail(a) {
   return d;
 }
 
+/**
+ * A strength workout's heart rate: a set every 150 s from the first at 90 s, climbing to ~138 by the set's end
+ * (logged 135 s + 150 s·k in), then easing back to ~100 through the rest.
+ */
+function liftStream(a) {
+  const t = [], hr = [];
+  for (let sec = 0; sec <= a.moving_time; sec += 5) {
+    const ph = ((sec - 90) % 150 + 150) % 150;
+    t.push(sec);
+    hr.push(sec < 90 ? 98 : Math.round(ph < 45 ? 100 + (ph / 45) * 38 : ph < 75 ? 138 - ((ph - 45) / 30) * 30 : 108 - ((ph - 75) / 75) * 8));
+  }
+  return { time: { data: t }, heartrate: { data: hr } };
+}
+
 /** /activities/{id}/streams?key_by_type=true at 5 s resolution. */
 export function stravaStreams(a) {
+  if (a.sport_type === "WeightTraining") return liftStream(a);
   const n = Math.max(2, Math.floor(a.moving_time / 5));
   const t = [], dist = [], hr = [], alt = [], v = [], moving = [], cad = [], grade = [];
   let dd = 0;

@@ -566,13 +566,144 @@ const photoPath = join(OUT, "photo.png");
 await writeFile(photoPath, png);
 for (let k = 0; k < 2; k++) {
   const [fc] = await Promise.all([page.waitForEvent("filechooser"), page.getByRole("button", { name: "Add photo" }).click()]);
-  await fc.setFiles(photoPath); await page.waitForTimeout(1000);
+  await fc.setFiles(photoPath);
+  await page.waitForFunction((n) => document.querySelectorAll(".photo-thumb").length >= n, k + 1, { timeout: 6000 }).catch(() => {});
+  await page.waitForTimeout(300);
 }
 ok((await page.locator(".photo-thumb").count()) === 2 && (await page.locator(".compare-pair img").count()) === 2, "progress photos save and compare side by side");
 ok(await noOverflow(), "Body fits the phone width");
 await shot("09-body");
 await go("#stats");
 ok(/Measurements/.test(await text()) && /Measurements and progress photos/.test(await text()), "Stats shows the measurements and links to photos");
+
+// ── 2.5: the Lab — fitness model, crossover, heart rate by set, PR window, experiments ──
+console.log("\n2.5 Lab");
+{
+  const { pathToFileURL } = await import("node:url");
+  const mod = (f) => import(pathToFileURL(join(HERE, "..", f)).href);
+  const M = await mod("js/model.js"), LB = await mod("js/lab.js"), U = await mod("js/util.js");
+  // The fit recovers time constants it was built from (a year of build/down weeks and a break, three runs a week).
+  let sd = 3;
+  const rnd = () => { sd = (sd * 16807) % 2147483647; return (sd - 1) / 2147483646; };
+  const synth = (t1, t2, noise) => {
+    const loads = new Map(), marks = [], a = 1 - Math.exp(-1 / t1), b = 1 - Math.exp(-1 / t2);
+    let F = 0, G = 0;
+    for (let i = 0; i < 300; i++) {
+      const d = U.addDays("2026-01-05", i), wk = Math.floor(i / 7), dow = i % 7, build = 40 + wk * 1.2 - (wk % 4 === 3 ? 20 : 0);
+      let L = [0, build, 20, build * 1.4, 0, 30, build * 2][dow] * (0.8 + 0.4 * rnd());
+      if (i > 150 && i < 165) L = 5;
+      if ([1, 2, 5].includes(dow) && i > 20) marks.push({ date: d, y: (1 + 0.004 * F - 0.005 * G) * (1 + noise * (rnd() - 0.5) * 2) });
+      loads.set(d, L); F += (L - F) * a; G += (L - G) * b;
+    }
+    return { loads, marks };
+  };
+  const f1 = synth(35, 5, 0.004), m1 = M.fitModel(f1.loads, f1.marks);
+  const f2 = synth(21, 3, 0.008), m2 = M.fitModel(f2.loads, f2.marks);
+  ok(m1.fitted && m1.t1 === 35 && m1.t2 === 5 && m2.t1 === 21 && m2.t2 === 3 && m1.r2 > m1.r2Std,
+    `the model fits your own time constants (built 35/5 → fitted ${m1.t1}/${m1.t2}, R² ${m1.r2.toFixed(2)} vs textbook ${m1.r2Std.toFixed(2)}; 21/3 → ${m2.t1}/${m2.t2})`);
+  const short = M.fitModel(f1.loads, f1.marks.slice(0, 10));
+  ok(short.ok && !short.fitted && short.t1 === 42 && short.t2 === 7, "with too little history it keeps the textbook 42/7");
+  const last = f1.marks.at(-1).date, race = U.addDays(last, 120);
+  const sessionsFor = (d) => { const w = new Date(`${d}T12:00`).getDay(); return w === 0 ? [{ kind: "run", type: "long", run: 70 }] : w === 3 ? [{ kind: "run", type: "threshold", run: 45 }] : w === 2 || w === 5 ? [{ kind: "run", type: "easy", run: 35 }] : []; };
+  const rates = { easy: 1.4, quality: 2.1, lift: 0.45, erg: 1.2, background: 6 };
+  const plannedLoad = (ss) => rates.background + ss.reduce((x, s) => x + (s.run || 0) * (["easy", "long"].includes(s.type) ? rates.easy : rates.quality), 0);
+  const w = M.whatIfs(m1, f1.loads, { today: last, race, nowSec: 4069, plan: { sessionsFor, weekFor: () => null, plannedLoad, rates } });
+  const by = Object.fromEntries(w.rows.map((r) => [r.id, r]));
+  ok(by.plan.delta === 0 && by.tempo.delta < 0 && by.more.delta < 0 && by.less.delta > 0 && by.off.delta > 0 && w.rows.every((r) => Math.abs(r.time / 4069 - 1) <= 0.1 + 1e-9),
+    `what-ifs move race day the right way (tempo ${Math.round(by.tempo.delta)} s, +10% ${Math.round(by.more.delta)} s, −10% +${Math.round(by.less.delta)} s, two weeks off +${Math.round(by.off.delta)} s)`);
+  const tp = M.bestTaper(m1, f1.loads, { today: last, race, planLoad: (d) => plannedLoad(sessionsFor(d)) });
+  ok(tp && tp.days >= 7 && tp.days <= 21 && tp.options.find((o) => o.days === 0).p < tp.options.find((o) => o.days === tp.days).p, `the best taper for a 35/5 athlete is ${tp?.days} days`);
+  // Comparisons, set-by-set heart rate, PR targets, the window, experiments
+  const c1 = LB.compare([1.05, 1.06, 1.04, 1.07, 1.05], [1, 0.99, 1.01, 1, 0.98]), c2 = LB.compare([1.02, 0.99, 1.04], [1, 0.98, 1.01]), c3 = LB.compare([1, 2], [1, 2, 3]);
+  ok(c1.verdict === "clear" && c2.verdict === "leaning" && !c3.ready, "a difference reads clear only when it's twice its noise with 5+ each");
+  const act = { startEpoch: 1_800_000_000 }, t = [], hr = [];
+  for (let x = 0; x <= 2400; x += 5) { const ph = ((x - 90) % 150 + 150) % 150; t.push(x); hr.push(x < 90 ? 98 : Math.round(ph < 45 ? 100 + (ph / 45) * 38 : ph < 75 ? 138 - ((ph - 45) / 30) * 30 : 108 - ((ph - 75) / 75) * 8)); }
+  const hset = Array.from({ length: 8 }, (_, k) => ({ exercise: k % 2 ? "Pendlay Barbell Row" : "Dumbbell Bench Press", reps: 9, weight: 60, loggedAt: (act.startEpoch + 135 + 150 * k) * 1000 }));
+  const sh = LB.setHeartRates(hset, act, { t, hr });
+  ok(sh && sh.rows.length === 8 && sh.rows.every((r) => r.peak === 138) && sh.rows.slice(1).every((r) => r.low <= 101 && r.gap === 150) && sh.rows[2].cycle === 300,
+    `heart rate by set: each set's peak (${sh?.rows[1].peak}), the low before it (${sh?.rows[1].low}), ${sh?.gap} s set to set`);
+  const lh = [];
+  const add = (date, wt, reps) => reps.forEach((r, i) => lh.push({ date, exercise: "Dumbbell Bench Press", workoutName: "Upper A", reps: r, weight: wt, rpe: 8, setNum: i + 1 }));
+  add("2026-10-20", 55, [10, 10, 9]); add("2026-11-02", 55, [10, 10]); add("2026-11-09", 60, [8, 8, 7]); add("2026-11-16", 60, [9, 9, 8]); add("2026-11-23", 60, [10, 9, 9]);
+  const pt = LB.liftPrTargets(lh, [{ exercise: "Dumbbell Bench Press", targetSets: "3", targetReps: "8-10", targetWeight: "60" }], { date: "2026-11-30" });
+  ok(pt.length === 1 && pt[0].weight === 60 && pt[0].reps === 11 && pt[0].best === 10 && pt[0].kind === "both", `a PR target on a climbing lift: 60 × ${pt[0]?.reps} (best ${pt[0]?.best})`);
+  const rt = LB.runPrTarget([{ sport: "Run", date: "2026-11-26", bestEfforts: [{ name: "10k", time: 3000 }] }, { sport: "Run", date: "2026-06-01", bestEfforts: [{ name: "1 mile", time: 470 }, { name: "5k", time: 1530 }] }],
+    3000 * 1.2 ** 1.06 + 60, { raceKm: 12, hillPenaltySec: 60 }, "2026-11-29");
+  ok(rt?.label === "Mile" && Math.round(rt.pred) === 433, `a time trial to beat: the ${rt?.label} in ${Math.round(rt?.pred)} s against a best of ${rt?.best}`);
+  ok(LB.prWindow({ recovery: 72, sleep: null, form: 4 }).open && !LB.prWindow({ recovery: 72, sleep: 60, form: 4 }).open && !LB.prWindow({ recovery: 60, sleep: 90, form: 4 }).open && !LB.prWindow({ recovery: 80, sleep: 90, form: -14 }).open,
+    "the PR window opens on recovery 67+, form −10…+25, and no short sleep");
+  const kinds = (d) => ({ lift: [0, 2].includes((new Date(`${d}T12:00`).getDay() + 6) % 7) });
+  const ex = { id: "x", kind: "caffeine", start: "2026-11-30", end: "2027-01-10", log: {} };
+  const arms = [];
+  for (let d = "2026-11-30"; d <= "2026-12-20"; d = U.addDays(d, 1)) { const a = LB.assignment(ex, d, kinds); if (a) { arms.push(a); ex.log[d] = { did: a === "a" }; } }
+  const liftsOn = new Map(Object.keys(ex.log).map((d, k) => [d, [{ ratio: ex.log[d].did ? 1.03 + k * 0.001 : 0.99 + k * 0.001 }]]));
+  const res = LB.experimentResults(ex, { runsOn: new Map(), liftsOn, ergsOn: new Map(), actsOn: new Map(), nextRecovery: () => null, nextSleep: (d) => (ex.log[d]?.did ? 70 : 78) }, "2026-12-21");
+  const liftM = res.metrics.find((x) => x.key === "lift"), sleepM = res.metrics.find((x) => x.key === "sleep");
+  ok(arms.join("") === "ababab" && res.n.a === 3 && res.n.b === 3 && liftM.better === "a" && sleepM.better === "b" && liftM.cmp.verdict !== "none",
+    `experiments alternate the days (${arms.join("")}) and read both sides: top sets favor caffeine, sleep favors none (${sleepM.cmp.verdict})`);
+}
+{
+  // A watch-recorded lift with its sets logged here: heart rate by set on the day's log.
+  const wt = ACTS.find((a) => a.sport_type === "WeightTraining" && a.start_date_local.startsWith("2026-11-25"));
+  const start = Date.parse(wt.start_date);
+  await page.evaluate(async ({ start }) => {
+    const { sets } = await import(new URL("js/db.js", location.href).href);
+    const u = await import(new URL("js/util.js", location.href).href);
+    await sets.bulkPut(Array.from({ length: 10 }, (_, k) => ({ date: "2026-11-25", workoutName: "Upper A", exercise: k % 2 ? "Pendlay Barbell Row" : "Dumbbell Bench Press",
+      setNum: Math.floor(k / 2) + 1, reps: 9, weight: k % 2 ? 115 : 60, rpe: 8, notes: "", synced: 0, loggedAt: start + (135 + 150 * k) * 1000, testHr: 1 })));
+    u.emit("data");
+  }, { start });
+  await go("#log/day/2026-11-25"); await page.waitForTimeout(1500);
+  const hrCard = page.locator(".chart-card", { hasText: "Heart rate by set" });
+  ok((await hrCard.count()) === 1 && /averaged 138 bpm at the top/.test(await hrCard.innerText()) && (await hrCard.locator("circle.mark").count()) === 10,
+    `the day's log charts heart rate through the lift with each set marked (${(await hrCard.innerText().catch(() => "")).split("\n")[1] || "none"})`);
+  if (SHOTS) await hrCard.screenshot({ path: join(OUT, "17-hr-by-set.png") });
+  await go("#lab"); await page.waitForTimeout(1200);
+  const lab = await text();
+  ok(/PR window/.test(lab) && /The week ahead/.test(lab) && /Experiments/.test(lab) && /Your fitness model/.test(lab) && /What if/.test(lab) && /Lifting ↔ running/.test(lab),
+    "the Lab: PR window and the week ahead, experiments, your fitness model, what-ifs, lifting ↔ running");
+  ok(/Runs the day after lifting/.test(lab) && /Lifts after a hard run/.test(lab) && /Two sessions in a day/.test(lab), "crossover findings: runs after lifts, lifts after hard runs, which goes first");
+  ok(/Heart rate by set/.test(lab) && /Dumbbell Bench Press\s*\n?\s*138/.test(lab) && /Set to set/.test(lab), "the hardest exercises by peak heart rate, and set-to-set times");
+  ok(/Fitness\s*\n\s*\d+\s*\n\s*days/.test(lab) && /Fatigue\s*\n\s*\d+\s*\n\s*days/.test(lab) && /The plan as written/.test(lab) && /Two weeks off now/.test(lab), "the fitness model's time constants and the what-if list");
+  ok(await noOverflow(), "the Lab fits the phone width");
+  await page.getByRole("radio", { name: /10% more running/ }).click(); await page.waitForTimeout(400);
+  ok((await page.getByRole("radio", { name: /10% more running/ }).getAttribute("aria-checked")) === "true" && (await page.locator(".card.whatif .legend").innerText()).includes("10% more running"),
+    "picking a what-if draws it against the plan");
+  await shot("18-lab");
+  // Start two experiments from the sheet: a listed one and your own.
+  await page.getByRole("button", { name: "Start an experiment" }).click(); await page.waitForTimeout(300);
+  await page.locator(".exp-pick", { hasText: "Caffeine before lifting" }).getByRole("button", { name: "Start" }).click(); await page.waitForTimeout(600);
+  await page.getByRole("button", { name: "Start an experiment" }).click(); await page.waitForTimeout(300);
+  await page.locator(".sheet input.text-input").fill("Stretch 10 min after runs");
+  await page.getByRole("button", { name: "Start it" }).click(); await page.waitForTimeout(700);
+  const lab2 = await text();
+  ok(/Caffeine before lifting/.test(lab2) && /Stretch 10 min after runs/.test(lab2) && (lab2.match(/Week 1 of 6/g) || []).length === 2, "experiments start from the Lab (a listed one and your own)");
+  if (SHOTS) await page.locator("#experiments").screenshot({ path: join(OUT, "18-experiments.png") });
+  await go("#today"); await page.waitForTimeout(500);
+  const xc = page.locator(".card.experiment", { hasText: "Stretch 10 min after runs" });
+  ok((await xc.count()) === 1 && /Today:/.test(await xc.innerText()), "Today asks about an experiment that applies today");
+  await xc.getByRole("button", { name: "Yes" }).click(); await page.waitForTimeout(300);
+  const xs = await page.evaluate(async () => (await import(new URL("js/lab.js", location.href).href)).getExperiments());
+  const own = xs.find((e) => e.kind === "custom");
+  ok(/Logged: did it/.test(await xc.innerText()) && own?.log?.[nyDate(0)]?.did === true, "a tap logs today's answer");
+  const prTxt = await page.evaluate(async () => {
+    const { prCard } = await import(new URL("js/views/lab.js", location.href).href);
+    const c = prCard({ open: true, conds: [{ key: "recovery", label: "Recovery", ok: true, value: 78 }, { key: "sleep", label: "Sleep", ok: true, value: 84 }, { key: "form", label: "Form", ok: true, value: 6 }],
+      lifts: [{ exercise: "Dumbbell Bench Press", weight: 60, reps: 11, best: 10, kind: "both", e1rm: 82, bestE1rm: 80 }], run: null });
+    document.querySelector("#app").prepend(c);
+    return c.innerText;
+  });
+  ok(/PR window/.test(prTxt) && /Open/.test(prTxt) && /Recovery 78/.test(prTxt) && /Dumbbell Bench Press 60 × 11/.test(prTxt) && /best at 60 is 10/.test(prTxt), "the Today PR card names the lift and the rep to beat");
+  if (SHOTS) await page.locator(".card.pr").first().screenshot({ path: join(OUT, "19-pr-card.png") });
+  await go("#log"); await page.waitForTimeout(600);
+  ok((await page.locator(".feed-item .fi-route svg.route").count()) >= 3 && /Distance/.test(await text()) && /Pace/.test(await text()), "the log shows Strava-style stats and each outdoor route's shape");
+  await page.evaluate(async () => {
+    const { sets } = await import(new URL("js/db.js", location.href).href);
+    const u = await import(new URL("js/util.js", location.href).href);
+    for (const s of (await sets.all()).filter((x) => x.testHr)) await sets.del(s.id);
+    u.emit("data");
+  });
+}
 
 // ── 3. every tab renders ───────────────────────────────────────────
 console.log("\n3. Tabs");
@@ -754,9 +885,11 @@ const countAll = (pg) => pg.evaluate(async () => {
   const plans = await new Promise((r) => { const q = db.transaction("kv").objectStore("kv").get("planEdits"); q.onsuccess = () => r(q.result); });
   const ms = await new Promise((r) => { const q = db.transaction("kv").objectStore("kv").get("measurements"); q.onsuccess = () => r(q.result); });
   const jn = await new Promise((r) => { const q = db.transaction("kv").objectStore("kv").get("journal"); q.onsuccess = () => r(q.result); });
+  const ex = await new Promise((r) => { const q = db.transaction("kv").objectStore("kv").get("experiments"); q.onsuccess = () => r(q.result); });
   const hs = await new Promise((r) => { const q = db.transaction("health").objectStore("health").getAll(); q.onsuccess = () => r(q.result); });
   const out = { sets: await n("sets"), activities: await n("activities"), health: await n("health"), measurements: (ms || []).length, plans: Object.keys(plans || {}).filter((k) => plans[k]).sort(),
-    journal: Object.keys(jn || {}).length, beds: hs.filter((h) => h.bedAt && h.wakeAt).length };
+    journal: Object.keys(jn || {}).length, beds: hs.filter((h) => h.bedAt && h.wakeAt).length,
+    experiments: (ex || []).map((e) => `${e.kind}:${e.start}:${Object.keys(e.log || {}).length}`).sort().join(",") };
   db.close(); return out;
 });
 await go("#settings");
@@ -770,7 +903,7 @@ const py = spawnSync("python3", ["-c", "import sys,zipfile,csv,io,json; z=zipfil
 if (py.status === 0) {
   const listing = JSON.parse(py.stdout);
   const names = Object.keys(listing).map((n) => n.replace(/_\d{4}-\d{2}-\d{2}\.csv$/, ""));
-  ok(["workout_lifts", "workout_activities", "workout_health", "workout_bodyweight", "workout_measurements", "workout_plans", "workout_journal"].every((n) => names.includes(n)), `zip opens with Python and holds 7 CSVs (${names.join(", ")})`);
+  ok(["workout_lifts", "workout_activities", "workout_health", "workout_bodyweight", "workout_measurements", "workout_plans", "workout_journal", "workout_experiments"].every((n) => names.includes(n)), `zip opens with Python and holds 8 CSVs (${names.join(", ")})`);
   const rowsOf = (prefix) => listing[Object.keys(listing).find((n) => n.startsWith(prefix))] - 1;
   ok(rowsOf("workout_lifts") === before7.sets && rowsOf("workout_activities") === before7.activities && rowsOf("workout_health") === before7.health,
     `CSV rows match the phone: ${rowsOf("workout_lifts")} sets, ${rowsOf("workout_activities")} activities, ${rowsOf("workout_health")} Health days`);
@@ -794,9 +927,10 @@ ok(after7.sets === before7.sets && after7.activities === before7.activities && a
   `restore on an empty phone brings everything back (${after7.sets} sets, ${after7.activities} activities, ${after7.health} Health days, ${after7.measurements} measurement days)`);
 ok(before7.plans.every((n) => after7.plans.includes(n)), `plans restored (${after7.plans.join(", ")})`);
 ok(after7.journal === before7.journal && before7.journal > 10 && after7.beds === before7.beds && before7.beds > 10, `the journal and bed and wake times come back too (${after7.journal} journal days, ${after7.beds} nights)`);
+ok(after7.experiments === before7.experiments && /custom:\d{4}-\d{2}-\d{2}:1/.test(after7.experiments), `experiments and their answers come back (${after7.experiments})`);
 await pick([zipPath]);
 const again7 = await countAll(pR);
-ok(again7.sets === after7.sets && again7.activities === after7.activities && again7.health === after7.health, "restoring the same backup twice adds nothing");
+ok(again7.sets === after7.sets && again7.activities === after7.activities && again7.health === after7.health && again7.experiments === after7.experiments, "restoring the same backup twice adds nothing");
 // the workbook's Workout Log sheet saved as CSV (its own column names and US dates)
 const wbCsv = join(OUT, "Workout Log.csv");
 await writeFile(wbCsv, "Date,Workout Name,Exercise,Set #,Reps,Weight (lbs),RPE,Notes,Volume,e1RM\r\n8/3/2026,Upper A,Dumbbell Bench Press,1,10,50,7,,500,66.7\r\n8/3/2026,Upper A,Dumbbell Bench Press,2,9,50,8,\"felt good, slow lower\",450,65\r\n,,,,,,,,,\r\n");
@@ -874,7 +1008,10 @@ for (const t of THEMES) {
   const bg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
   ok((await page.evaluate(() => document.documentElement.dataset.theme)) === t && bg !== "rgba(0, 0, 0, 0)", `${t}: applied (body ${bg})`);
   ok(await noOverflow(), `${t}: Today fits 390 px`);
-  if (SHOTS && ["paper", "carbon", "midnight", "obsidian", "nightshift"].includes(t)) { await shot(`06-today-${t}`); await go("#stats"); await page.waitForTimeout(500); await shot(`06-stats-${t}`); }
+  if (SHOTS && ["paper", "carbon", "midnight", "obsidian", "nightshift"].includes(t)) {
+    await shot(`06-today-${t}`); await go("#stats"); await page.waitForTimeout(500); await shot(`06-stats-${t}`);
+    if (["carbon", "obsidian"].includes(t)) for (const h of ["#lab", "#log"]) { await go(h); await page.waitForTimeout(900); await shot(`06-${h.slice(1)}-${t}`); }
+  }
 }
 // Auto: a light theme by day, a dark one by night, following the system appearance
 await page.evaluate(async () => {
@@ -892,7 +1029,7 @@ ok(autoDark === "obsidian" && autoLight === "paper", `Auto follows the iPhone's 
 await go("#settings");
 ok(/Follow the iPhone/i.test(await text()) && (await page.locator(".swatch").count()) === 14, "Settings offers 13 themes plus Auto");
 await page.setViewportSize({ width: 375, height: 812 });
-for (const h of ["#today", "#lift", "#run", "#stats", "#log", "#settings", "#lift/plans"]) { await go(h); ok(await noOverflow(), `${h} fits 375 px`); }
+for (const h of ["#today", "#lift", "#run", "#stats", "#lab", "#log", "#settings", "#lift/plans"]) { await go(h); ok(await noOverflow(), `${h} fits 375 px`); }
 
 // ── 9. offline: the service worker serves the whole app ────────────
 console.log("\n9. Offline");
