@@ -604,6 +604,14 @@ a.card.review-link { display: flex; align-items: center; gap: 12px; color: var(-
 .place-btn { justify-content: flex-start; text-align: left; }
 .place-now { margin: 4px 0 10px; }
 
+/* 2.3: plan changes from the weekly review, the BikeErg coach */
+.card.suggest { border-left: 4px solid var(--accent); }
+.card.suggest.done { border-left-color: var(--good); }
+.card.suggest .card-title { margin: 2px 0 4px; }
+.review-sugg { margin-top: 2px; color: var(--accent); font-weight: 700; }
+.card.pm5 ol.steps { margin: 6px 0 8px; padding-left: 20px; }
+.card.pm5 ol.steps li { margin: 4px 0; }
+
 @media (min-width: 700px) {
   .page-title { font-size: 40px; }
   .tiles.four { gap: 10px; }

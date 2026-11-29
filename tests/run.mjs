@@ -364,6 +364,72 @@ ok(adapt.missed[0] === "2026-12-15 Husky fartlek 6 × 1 min" && adapt.best[0] ==
 ok(adapt.there.some((x) => x.movedFrom === "2026-12-15") && !adapt.there.some((x) => /Husky easy run/.test(x.title)) && !adapt.origin.some((x) => /fartlek/.test(x)) && adapt.back.some((x) => /fartlek/.test(x)),
   `moving it replaces that day's easy run instead of stacking, and it can go back (${adapt.there.map((x) => x.title).join(" + ")})`);
 
+// plan changes from the weekly review (2.3)
+const adj = await page.evaluate(async () => {
+  const ad = await import(new URL("js/plans/adapt.js", location.href).href);
+  const rp = await import(new URL("js/plans/run-plan.js", location.href).href);
+  const t = (d) => rp.sessionsFor(d).map((x) => x.title).join(" + ");
+  const wk = () => ({ mon: t("2026-12-14"), tue: t("2026-12-15"), sat: t("2026-12-19"), sun: t("2026-12-20"), min: rp.plannedRunMinutes("2026-12-14") });
+  const before = wk();
+  await ad.adjustWeek("2026-12-14", { type: "ease" });
+  const eased = { ...wk(), reps: rp.sessionsFor("2026-12-15").find((x) => x.key).steps.filter((x) => x.kind === "work").length };
+  await ad.adjustWeek("2026-12-14", { type: "longer" });
+  const longer = t("2026-12-20");
+  await ad.adjustWeek("2026-12-14", null);
+  await ad.adjustWeek("2026-11-30", { type: "swap", from: "2026-12-07" });
+  const swap = { down: rp.weekFor("2026-11-30").down, sat: t("2026-12-05"), later: t("2026-12-12"), laterDown: rp.weekFor("2026-12-07").down };
+  await ad.adjustWeek("2026-11-30", null);
+  const undone = { sat: t("2026-12-05"), down: rp.weekFor("2026-11-30").down, laterDown: rp.weekFor("2026-12-07").down };
+  await ad.adjustWeek("2026-12-21", { type: "repeat", from: "2026-12-14" });
+  const repeat = t("2026-12-22");
+  await ad.adjustWeek("2026-12-21", null);
+  // suggestions from made-up weeks: nothing done; Recover all week; everything done and easy
+  const u = await import(new URL("js/util.js", location.href).href);
+  const s = { easyCap: 145, thrLo: 158, thrHi: 168, k5Lo: 165, k5Hi: 175, maxHR: 184 };
+  const days = (rhrLate) => Array.from({ length: 50 }, (_, k) => { const date = u.addDays("2026-11-01", k); return { date, rhr: date >= "2026-12-14" ? rhrLate : 55, hrv: 50, sleepMin: 450 }; });
+  const pack = (acts, ds) => ({ acts, sets: [], days: ds, checks: {}, actsByDate: u.groupBy(acts, (a) => a.date), setsByDate: new Map() });
+  const run = (date, min, hr) => ({ id: `r${date}`, sport: "Run", name: "Run", date, start: `${date}T07:00:00`, startEpoch: 0, moving: min * 60, elapsed: min * 60, distance: min * 160, avgHr: hr });
+  const sug = (data) => ad.suggestAdjustments(data, "2026-12-14", "2026-12-20", s).map((x) => `${x.type}${x.from ? `:${x.from}` : ""}`).join();
+  return {
+    before, eased, longer, swap, undone, repeat,
+    missed: sug(pack([], days(55))), strained: sug(pack([], days(64))),
+    good: sug(pack([run("2026-12-15", 30, 150), run("2026-12-19", 40, 160), run("2026-12-20", 58, 138)], days(55))),
+  };
+});
+ok(adj.eased.mon === "Lift A · 2 sets" && /Husky fartlek 4 × 1 min/.test(adj.eased.tue) && adj.eased.reps === 4 && /5K-pace reps · 4 × 2 min/.test(adj.eased.sat) && /Long run 45 min/.test(adj.eased.sun) && adj.eased.min < adj.before.min,
+  `an eased week: 2-set lifts, two thirds of the reps, a 20% shorter long run (${adj.before.min} → ${adj.eased.min} run min)`);
+ok(/Long run 60 min/.test(adj.longer) && /Husky fartlek 6 × 1 min/.test(adj.repeat), `“longer” adds 5 min (${adj.longer.split(" + ")[0]}); “repeat” runs the earlier week again (${adj.repeat})`);
+ok(adj.swap.down && /Aerobic check/.test(adj.swap.sat) && /Threshold · 15 min/.test(adj.swap.later) && !adj.swap.laterDown && /Threshold · 15 min/.test(adj.undone.sat) && !adj.undone.down && adj.undone.laterDown,
+  "bringing the down week forward swaps the two weeks, and undo restores both");
+ok(adj.missed === "repeat:2026-12-14" && adj.strained === "swap:2027-01-04" && adj.good === "longer",
+  `suggestions: missed key runs → ${adj.missed}; a week of Recover days → ${adj.strained}; all done and easy → ${adj.good}`);
+const erg = await page.evaluate(async () => {
+  const { loadAll } = await import(new URL("js/data.js", location.href).href);
+  const ec = await import(new URL("js/ergcoach.js", location.href).href);
+  const ad = await import(new URL("js/plans/adapt.js", location.href).href);
+  const rp = await import(new URL("js/plans/run-plan.js", location.href).href);
+  const coach = await import(new URL("js/views/coach.js", location.href).href);
+  const { state } = await import(new URL("js/store.js", location.href).href);
+  const data = await loadAll(true), s = state.settings;
+  const base = ec.easyWatts(data.acts, s);
+  const easy = ec.ergCoachSession(rp.sessionsFor("2026-12-01").find((x) => x.kind === "erg"), data.acts, s);
+  await ad.swapSession("2026-12-26#0", "Thunderstorms");
+  const hills = ec.ergCoachSession(rp.sessionsFor("2026-12-26").find((x) => x.kind === "erg"), data.acts, s);
+  await ad.swapSession("2026-12-26#0", null);
+  await ad.moveSession("2026-12-15#0", "2026-12-17");
+  const moved = coach.resolveSession("2026-12-15#0");
+  await ad.moveSession("2026-12-15#0", null);
+  return { base, easy: { labels: easy.steps.map((x) => x.label), secs: easy.steps.reduce((a, x) => a + x.sec, 0), pm5: easy.pm5 },
+    hills: { work: hills.steps.filter((x) => /^Hill/.test(x.label)).map((x) => x.target), sprint: hills.steps.find((x) => /^Sprint/.test(x.label))?.target, pm5: hills.pm5, title: hills.title },
+    moved: moved && { date: moved.date, title: moved.title } };
+});
+ok(erg.base.n >= 3 && erg.base.w >= 120 && erg.base.w <= 170, `easy watts from your BikeErg rides, from pace when Strava has no power (${erg.base.w} W at ${erg.base.hr} bpm, ${erg.base.n} rides)`);
+ok(erg.easy.secs === 1800 && erg.easy.labels[0] === "Warm-up spin" && erg.easy.labels.includes("Easy ride · 15 min in") && /^Single time: 30:00/.test(erg.easy.pm5[0]),
+  `an easy erg session becomes a timed ride with a cue every 10 min (${erg.easy.labels.join(" · ")})`);
+ok(erg.hills.work.length === 7 && erg.hills.work.every((t) => /Damper 7–8, 70–80 rpm · ~\d+ W · HR 158–165/.test(t)) && /All-out/.test(erg.hills.sprint) && erg.hills.pm5.some((l) => /Intervals: Time — 7 × 1:00 work, 1:36 rest/.test(l)),
+  `a run swapped to the BikeErg keeps its reps: ${erg.hills.work[0]}; PM5: ${erg.hills.pm5[1]}`);
+ok(erg.moved?.date === "2026-12-17" && /fartlek/.test(erg.moved.title), "the coach finds a run that was moved to another day");
+
 // weather: pick a place in Settings, then Today flags runs in freezing rain
 await go("#settings");
 await page.locator('input[aria-label="Town or ZIP code"]').fill("Spokane");
@@ -392,6 +458,7 @@ const findSwap = (t) => page.evaluate(async (t) => {
 }, t);
 const sw = await findSwap(wxTitle);
 ok(sw?.kind === "erg" && /^BikeErg \d+ min · for /.test(sw.title) && sw.reason === "Freezing rain", `“BikeErg instead” makes it a BikeErg session (${sw?.title})`);
+if (sw?.date === nyDate(0)) ok((await page.locator(".card.session.kind-erg a", { hasText: "Coach me" }).count()) === 1, "the BikeErg session on Today has a Coach me button");
 const runAgain = page.getByRole("button", { name: "Run it after all" });
 if (sw?.date === nyDate(0) && await runAgain.count()) await runAgain.first().click();
 else await page.evaluate(async (id) => (await import(new URL("js/plans/adapt.js", location.href).href)).swapSession(id, null), sw?.id);
@@ -544,6 +611,40 @@ if ([0, 1].includes(new Date(`${nyDate(0)}T12:00:00`).getDay())) {
   await go("#today");
   ok((await page.locator("a.review-link").count()) === 1, "on Sundays and Mondays, Today links to the weekly review");
 }
+// accept a change for the week ahead (as the review would), see it in the review, then undo it there
+const nextMon = await page.evaluate(async () => {
+  const u = await import(new URL("js/util.js", location.href).href);
+  const ad = await import(new URL("js/plans/adapt.js", location.href).href);
+  const { defaultWeek } = await import(new URL("js/views/review.js", location.href).href);
+  const mon = u.addDays(defaultWeek(u.today()), 7);
+  await ad.adjustWeek(mon, { type: "ease", reason: "Test: recovery was low." }); u.emit("data");
+  return mon;
+});
+await go("#log"); await go("#review"); await page.waitForTimeout(300);
+const chg = page.locator(".card.suggest.done");
+ok((await chg.count()) === 1 && /Eased week/.test(await chg.innerText()) && /Test: recovery was low/.test(await chg.innerText()), `the review shows the change for the week of ${nextMon}`);
+await shot("13-review-change");
+await chg.getByRole("button", { name: "Undo" }).click(); await page.waitForTimeout(700);
+ok(!(await page.evaluate(async (m) => (await import(new URL("js/plans/run-plan.js", location.href).href)).weekFor(m).adjusted, nextMon)), "Undo puts the week back as written");
+
+// ── BikeErg coach ──
+const ergId = await page.evaluate(async () => {
+  const u = await import(new URL("js/util.js", location.href).href);
+  const rp = await import(new URL("js/plans/run-plan.js", location.href).href);
+  for (let i = 0; i < 10; i++) { const s = rp.sessionsFor(u.addDays(u.today(), i)).find((x) => x.kind === "erg"); if (s) return s.id; }
+  return null;
+});
+await go(`#run/coach/${encodeURIComponent(ergId)}`); await page.waitForTimeout(600);
+const ergBrief = await text();
+ok(/On the PM5 or in ErgData/i.test(ergBrief) && /Single time/.test(ergBrief) && /Watts start from your easy rides: \d+ W/.test(ergBrief) && /Start the piece in ErgData/.test(ergBrief),
+  "the erg coach brief: PM5 / ErgData setup and watts from your own rides");
+await shot("14-erg-brief");
+await page.getByRole("button", { name: /Start/ }).click(); await page.waitForTimeout(600);
+ok(/Warm-up spin/.test(await page.locator(".coach-label").innerText()) && /W · spin easy/.test(await page.locator(".coach-target").innerText()), "the coach rides it: warm-up spin with a watt target");
+await page.getByRole("button", { name: "End session" }).click();
+await page.getByRole("button", { name: "End", exact: true }).click(); await page.waitForTimeout(500);
+ok(/Coached ride complete/i.test(await text()), "end → ride complete");
+await page.getByRole("button", { name: "Close" }).click(); await page.waitForTimeout(300);
 
 // ── 6. run coach ───────────────────────────────────────────────────
 console.log("\n6. Run coach");

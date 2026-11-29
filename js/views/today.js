@@ -7,7 +7,7 @@ import { sessionsFor, planStatus, plannedRunMinutes, PLAN, weekFor } from "../pl
 import { readiness, completion, analyzeRun, coachNotes, weekly, isRun, liftInsights } from "../analytics.js";
 import { section, icon, statusChip, gradeChip, statTile, KIND_ICON, emptyState } from "./common.js";
 import { recoveryScore, trainingContext, runLoadRatio } from "../insights.js";
-import { missedKeyRuns, moveTargets, moveSession, swapSession } from "../plans/adapt.js";
+import { missedKeyRuns, moveTargets, moveSession, swapSession, suggestAdjustments } from "../plans/adapt.js";
 import { cachedForecast, refreshForecast, weatherFlags, spanText } from "../weather.js";
 import { sparkline } from "../charts.js";
 import { liftTarget } from "./lift.js";
@@ -27,7 +27,7 @@ export async function render(root) {
   root.appendChild(el("div", { class: "page-head" },
     el("div", { class: "eyebrow" }, fmtLong(d)),
     el("h1", { class: "page-title" }, ps.state === "on" ? `Week ${ps.week.n}` : "Today"),
-    el("p", { class: "page-sub" }, ps.state === "on" ? `${ps.phase?.name || ""} · ${ps.daysToRace} days to Bloomsday${ps.week.down ? " · down week" : ""}`
+    el("p", { class: "page-sub" }, ps.state === "on" ? `${ps.phase?.name || ""} · ${ps.daysToRace} days to Bloomsday${ps.week.down ? " · down week" : ""}${{ ease: " · eased week", repeat: " · repeat week", longer: " · long run +5" }[ps.week.adjusted?.type] || ""}`
       : ps.state === "before" ? `${PLAN.name} starts in ${ps.daysToStart} days` : "Plan complete — pick the next goal")));
 
   // Active things first
@@ -70,11 +70,13 @@ export async function render(root) {
   // Sundays and Mondays: the week in review.
   if (weekday(d) === 6 || weekday(d) === 0) {
     const mon = defaultWeek(d), sum = weekSummary(data, mon, d), w = weekFor(mon);
+    const sugg = suggestAdjustments(data, mon, d, s);
     if (sum.due) root.appendChild(el("a", { class: "card review-link", href: "#review" },
       icon("stats", "kind-ico"),
       el("div", { class: "grow" }, el("div", { class: "eyebrow" }, weekday(d) === 6 ? "This week" : "Last week"),
         el("div", { class: "card-title" }, `${w ? `Week ${w.n} ` : ""}review`),
-        el("div", { class: "muted small" }, `${sum.done} of ${sum.due} sessions${sum.prs ? ` · ${sum.prs} PR${sum.prs > 1 ? "s" : ""}` : ""}${sum.miles ? ` · ${round(sum.miles, 1)} mi` : ""}`)),
+        el("div", { class: "muted small" }, `${sum.done} of ${sum.due} sessions${sum.prs ? ` · ${sum.prs} PR${sum.prs > 1 ? "s" : ""}` : ""}${sum.miles ? ` · ${round(sum.miles, 1)} mi` : ""}`),
+        sugg.length ? el("div", { class: "small review-sugg" }, `Suggested for next week: ${sugg[0].title.toLowerCase()}`) : null),
       icon("chev")));
   }
 
@@ -220,6 +222,7 @@ function sessionCard(se, st, rd) {
     el("p", { class: "muted small" }, se.detail),
     trim ? el("p", { class: "small trim-note" }, icon("heart"), trim) : null);
   const row = el("div", { class: "btn-row" });
+  if (se.kind === "erg" && !st) row.appendChild(el("a", { class: `btn ${se.optional ? "outline" : "accent"}`, href: `#run/coach/${enc(se.id)}` }, icon("play"), "Coach me"));
   if (se.kind === "lift" && !st) {
     const t = liftTarget(se.lift);
     if (state.activeSession) row.appendChild(el("a", { class: "btn accent", href: "#lift/session" }, "Resume lift"));

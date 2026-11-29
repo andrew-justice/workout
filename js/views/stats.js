@@ -82,7 +82,7 @@ export async function render(root) {
   if (ergs.length) {
     const watt = ["BikeErg", "RowErg"].map((name, i) => ({ name, cls: i ? "line-muted" : "line-accent",
       points: ergs.filter((e) => e.machine === name && e.watts).map((e) => ({ x: e.a.date, y: Math.round(e.watts) })) })).filter((x) => x.points.length);
-    run.appendChild(chartCard("BikeErg and RowErg", watt.some((x) => x.points.length >= 2) ? "Average watts per session." : `${ergs.length} session${ergs.length > 1 ? "s" : ""} in this period. Power charts once two sessions carry watts.`,
+    run.appendChild(chartCard("BikeErg and RowErg", watt.some((x) => x.points.length >= 2) ? "Average watts per session (from the pace when Strava has no power)." : `${ergs.length} session${ergs.length > 1 ? "s" : ""} in this period. Power charts once two sessions carry watts.`,
       watt.some((x) => x.points.length >= 2) ? lineChart({ series: watt, fmt: (v) => `${Math.round(v)}` }) : el("div", {}),
       { cols: ["Date", "Machine", "Min", "Watts", "Split"], rows: ergs.slice().reverse().map((e) => [md(e.a.date), e.machine, Math.round(e.min), e.watts ? Math.round(e.watts) : "—", e.split ? `${fmtDur(e.split)} ${e.splitLabel}` : "—"]) }));
   }

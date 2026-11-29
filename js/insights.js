@@ -294,11 +294,16 @@ export function weeklyMean(items, dateOf, valOf, from, to) {
 }
 
 /** BikeErg and RowErg sessions with power and split. */
+/**
+ * Erg sessions with machine, watts and split. Without power from Strava, watts come from the PM5's own
+ * pace formula (watts = 2.8 / pace³, pace in seconds per meter; a BikeErg meter counts half a RowErg meter).
+ */
 export function ergSessions(acts, from = "0000") {
   return acts.filter((a) => isErg(a) && !isWalk(a) && a.date >= from && a.moving >= 300).map((a) => {
     const bike = /ride|bike/i.test(`${a.sport} ${a.name}`);
-    return { a, machine: bike ? "BikeErg" : "RowErg", watts: a.watts || null, split: a.distance > 0 ? a.moving / (a.distance / (bike ? 1000 : 500)) : null,
-      splitLabel: bike ? "/1000 m" : "/500 m", min: a.moving / 60 };
+    const est = !a.watts && a.distance > 0 ? 2.8 / (a.moving / (a.distance / (bike ? 2 : 1))) ** 3 : null;
+    return { a, machine: bike ? "BikeErg" : "RowErg", watts: a.watts || (est && est < 2000 ? est : null), estimated: !a.watts && !!est,
+      split: a.distance > 0 ? a.moving / (a.distance / (bike ? 1000 : 500)) : null, splitLabel: bike ? "/1000 m" : "/500 m", min: a.moving / 60 };
   });
 }
 

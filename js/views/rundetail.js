@@ -38,7 +38,7 @@ export async function render(root, { id }) {
       run && (act.drv?.cad || act.cadence) ? ["Cadence", String(act.drv?.cad || Math.round(act.cadence * 2)), "spm"] : null,
       run && act.drv?.ef ? ["Efficiency", act.drv.ef.toFixed(2), "m per beat"] : null,
       run && act.drv?.hrr ? ["HR recovery", `−${act.drv.hrr.hrr}`, "bpm in 60 s"] : null,
-      erg?.watts ? ["Power", String(Math.round(erg.watts)), "W avg"] : null,
+      erg?.watts ? ["Power", String(Math.round(erg.watts)), erg.estimated ? "W avg, from pace" : "W avg"] : null,
       erg?.split ? ["Split", fmtDur(erg.split), erg.splitLabel] : null,
       act.drv?.load ? ["Load", String(Math.round(act.drv.load)), "TRIMP"] : null,
       act.calories ? ["Energy", fmtNum(act.calories), "kcal"] : null,
