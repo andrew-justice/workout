@@ -114,6 +114,8 @@ export const streams = {
 export const health = {
   all: async () => wrap((await store("health")).getAll()),
   get: async (date) => wrap((await store("health")).get(date)),
+  put: (rec) => write("health", (st) => st.put(rec)),
+  del: (date) => write("health", (st) => st.delete(date)),
   bulkPut: (recs) => bulk("health", (st) => { for (const r of recs) st.put(r); return recs.length; }),
   clear: () => write("health", (st) => st.clear()),
 };
