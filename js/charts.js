@@ -1,0 +1,344 @@
+// charts.js — small SVG charts. Thin marks, hairline solid grids, one accent per
+// chart, values in text tokens, a tap/hover tooltip on every mark, and a table
+// view behind every chart (tooltips enhance, never gate).
+import { el, svg, clear, parseDate, fmtShort } from "./util.js";
+
+// ── shared tooltip ────────────────────────────────────────────────
+let tip;
+function tooltip() {
+  if (!tip) {
+    tip = el("div", { class: "chart-tip", role: "status", "aria-live": "polite" });
+    document.body.appendChild(tip);
+    const hide = () => tip.classList.remove("show");
+    window.addEventListener("scroll", hide, { passive: true });
+    document.addEventListener("pointerdown", (e) => { if (!e.target.closest?.("[data-tip]")) hide(); });
+  }
+  return tip;
+}
+function showTip(evt, rows) {
+  const t = tooltip();
+  clear(t);
+  for (const r of rows) {
+    t.appendChild(el("div", { class: "tip-row" },
+      r.key ? el("span", { class: `tip-key ${r.key}` }) : null,
+      el("strong", {}, r.value), r.label ? el("span", { class: "tip-label" }, r.label) : null));
+  }
+  t.classList.add("show");
+  const x = evt.clientX ?? 0, y = evt.clientY ?? 0;
+  const w = t.offsetWidth, h = t.offsetHeight;
+  t.style.left = `${Math.max(8, Math.min(window.innerWidth - w - 8, x - w / 2))}px`;
+  t.style.top = `${Math.max(8, y - h - 14)}px`;
+}
+
+const W = (host) => Math.max(260, Math.min(640, host.clientWidth || 320));
+
+function niceMax(v) {
+  if (!(v > 0)) return 1;
+  const p = 10 ** Math.floor(Math.log10(v));
+  const n = v / p;
+  return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * p;
+}
+function niceRange(lo, hi) {
+  if (lo === hi) { lo -= 1; hi += 1; }
+  const span = hi - lo, step = niceMax(span / 3);
+  return [Math.floor(lo / step) * step, Math.ceil(hi / step) * step, step];
+}
+
+/** Path for a column with a 4px rounded data end and a square baseline. */
+function colPath(x, y, w, h, r = 4) {
+  if (h <= 0) return "";
+  r = Math.min(r, w / 2, h);
+  return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`;
+}
+function barPath(x, y, w, h, r = 4) { // horizontal: rounded right end
+  if (w <= 0) return "";
+  r = Math.min(r, h / 2, w);
+  return `M${x},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h - r}Q${x + w},${y + h} ${x + w - r},${y + h}H${x}Z`;
+}
+
+/** Card wrapper with title, optional subtitle, and a Table toggle. */
+export function chartCard(title, sub, chartNode, table) {
+  const body = el("div", { class: "chart-body" }, chartNode);
+  const card = el("section", { class: "card chart-card" },
+    el("div", { class: "chart-head" },
+      el("div", {}, el("h3", { class: "chart-title" }, title), sub ? el("p", { class: "chart-sub" }, sub) : null),
+      table ? el("button", { class: "link-btn", "aria-pressed": "false", onclick: (e) => {
+        const on = e.currentTarget.getAttribute("aria-pressed") !== "true";
+        e.currentTarget.setAttribute("aria-pressed", String(on));
+        e.currentTarget.textContent = on ? "Chart" : "Table";
+        clear(body).appendChild(on ? tableNode(table) : chartNode);
+      } }, "Table") : null),
+    body);
+  return card;
+}
+function tableNode({ cols, rows }) {
+  return el("div", { class: "table-wrap" }, el("table", { class: "data-table" },
+    el("thead", {}, el("tr", {}, cols.map((c) => el("th", {}, c)))),
+    el("tbody", {}, rows.map((r) => el("tr", {}, r.map((c) => el("td", {}, c ?? "—")))))));
+}
+
+// ── column chart ─────────────────────────────────────────────────
+export function columnChart({ data, fmt = (v) => String(v), height = 150, target = null, targetLabel = "", partialLast = false, xLabel = (d) => d.label }) {
+  const host = el("div", { class: "chart" });
+  requestAnimationFrame(() => draw());
+  function draw() {
+    const width = W(host), m = { l: 34, r: 8, t: 16, b: 20 };
+    const iw = width - m.l - m.r, ih = height - m.t - m.b;
+    const vmax = niceMax(Math.max(...data.map((d) => d.value || 0), target || 0, 0.0001));
+    const y = (v) => m.t + ih - (v / vmax) * ih;
+    const band = iw / data.length, bw = Math.min(24, band * 0.62);
+    const root = svg("svg", { viewBox: `0 0 ${width} ${height}`, width: "100%", height, role: "img", "aria-label": "Column chart" });
+    for (const v of [0, vmax / 2, vmax]) {
+      root.appendChild(svg("line", { x1: m.l, x2: width - m.r, y1: y(v), y2: y(v), class: "grid" }));
+      root.appendChild(svg("text", { x: m.l - 6, y: y(v) + 3.5, class: "tick", "text-anchor": "end" }, fmt(v, true)));
+    }
+    const every = Math.ceil(data.length / 6);
+    data.forEach((d, i) => {
+      const x = m.l + band * i + (band - bw) / 2, v = d.value || 0, h = Math.max(0, y(0) - y(v));
+      const last = i === data.length - 1;
+      const cls = `bar ${last && partialLast ? "bar-partial" : ""} ${d.dim ? "bar-dim" : ""}`;
+      if (h > 0) root.appendChild(svg("path", { d: colPath(x, y(v), bw, h), class: cls }));
+      const hit = svg("rect", { x: m.l + band * i, y: m.t, width: band, height: ih, class: "hit", "data-tip": "1", tabindex: "0",
+        "aria-label": `${xLabel(d)}: ${fmt(v)}` });
+      const show = (e) => showTip(e.type === "focus" ? rectEvt(hit) : e, [{ value: fmt(v), label: d.tip || xLabel(d) }]);
+      hit.addEventListener("pointerdown", show); hit.addEventListener("pointermove", show); hit.addEventListener("focus", show);
+      root.appendChild(hit);
+      if ((data.length - 1 - i) % every === 0) root.appendChild(svg("text", { x: x + bw / 2, y: height - 5, class: "tick", "text-anchor": "middle" }, xLabel(d)));
+      if (last && v > 0) root.appendChild(svg("text", { x: x + bw / 2, y: y(v) - 5, class: "val", "text-anchor": "middle" }, fmt(v)));
+    });
+    if (target) {
+      root.appendChild(svg("line", { x1: m.l, x2: width - m.r, y1: y(target), y2: y(target), class: "ref" }));
+      if (targetLabel) root.appendChild(svg("text", { x: m.l + 4, y: y(target) - 4, class: "tick" }, targetLabel));
+    }
+    clear(host).appendChild(root);
+  }
+  return host;
+}
+
+function rectEvt(node) { const r = node.getBoundingClientRect(); return { clientX: r.left + r.width / 2, clientY: r.top + 10 }; }
+
+// ── line chart (dates on x) ───────────────────────────────────────
+export function lineChart({ series, height = 150, fmt = (v) => String(v), band = null, ref = null, yPad = 0.08, legend = series.length > 1 }) {
+  const host = el("div", { class: "chart" });
+  requestAnimationFrame(() => draw());
+  function draw() {
+    const pts = series.flatMap((s) => s.points);
+    if (!pts.length) { clear(host).appendChild(el("p", { class: "empty" }, "No data yet.")); return; }
+    const width = W(host), m = { l: 34, r: 30, t: 12, b: 20 };
+    const iw = width - m.l - m.r, ih = height - m.t - m.b;
+    const xs = pts.map((p) => parseDate(p.x).getTime());
+    let x0 = Math.min(...xs), x1 = Math.max(...xs); if (x0 === x1) { x0 -= 86400000; x1 += 86400000; }
+    const ys = pts.map((p) => p.y).concat(band ? [band.lo, band.hi] : [], ref ? [ref.y] : []);
+    const lo = Math.min(...ys), hi = Math.max(...ys), pad = (hi - lo || 1) * yPad;
+    const [y0, y1] = niceRange(lo - pad, hi + pad);
+    const X = (iso) => m.l + ((parseDate(iso).getTime() - x0) / (x1 - x0)) * iw;
+    const Y = (v) => m.t + ih - ((v - y0) / (y1 - y0)) * ih;
+    const root = svg("svg", { viewBox: `0 0 ${width} ${height}`, width: "100%", height, role: "img", "aria-label": "Line chart" });
+    for (const v of [y0, (y0 + y1) / 2, y1]) {
+      root.appendChild(svg("line", { x1: m.l, x2: width - m.r, y1: Y(v), y2: Y(v), class: "grid" }));
+      root.appendChild(svg("text", { x: m.l - 6, y: Y(v) + 3.5, class: "tick", "text-anchor": "end" }, fmt(v, true)));
+    }
+    if (band) {
+      root.appendChild(svg("rect", { x: m.l, y: Y(band.hi), width: iw, height: Math.max(1, Y(band.lo) - Y(band.hi)), class: "band" }));
+      if (band.label) root.appendChild(svg("text", { x: m.l + 4, y: Y(band.hi) - 3, class: "tick" }, band.label));
+    }
+    if (ref) {
+      root.appendChild(svg("line", { x1: m.l, x2: width - m.r, y1: Y(ref.y), y2: Y(ref.y), class: "ref" }));
+      if (ref.label) root.appendChild(svg("text", { x: width - m.r, y: Y(ref.y) - 4, class: "tick", "text-anchor": "end" }, ref.label));
+    }
+    // x ticks: first, middle, last
+    const sorted = [...new Set(pts.map((p) => p.x))].sort();
+    for (const iso of [sorted[0], sorted[Math.floor(sorted.length / 2)], sorted.at(-1)]) {
+      root.appendChild(svg("text", { x: X(iso), y: height - 5, class: "tick", "text-anchor": "middle" }, fmtShort(iso)));
+    }
+    for (const s of series) {
+      const p = [...s.points].sort((a, b) => a.x.localeCompare(b.x));
+      if (!p.length) continue;
+      const d = p.map((q, i) => `${i ? "L" : "M"}${X(q.x).toFixed(1)},${Y(q.y).toFixed(1)}`).join("");
+      root.appendChild(svg("path", { d, class: `line ${s.cls || "line-accent"}` }));
+      if (s.endLabel !== false) {
+        const e = p.at(-1);
+        root.appendChild(svg("circle", { cx: X(e.x), cy: Y(e.y), r: 4, class: `dot ${s.cls || "line-accent"}` }));
+        if (!s.cls || s.cls === "line-accent") root.appendChild(svg("text", { x: X(e.x) + 7, y: Y(e.y) + 4, class: "val" }, fmt(e.y)));
+      }
+    }
+    // crosshair
+    const cross = svg("line", { x1: 0, x2: 0, y1: m.t, y2: m.t + ih, class: "cross", visibility: "hidden" });
+    root.appendChild(cross);
+    const hit = svg("rect", { x: m.l, y: m.t, width: iw, height: ih, class: "hit", "data-tip": "1", tabindex: "0", "aria-label": "Show values" });
+    const onMove = (e) => {
+      const r = root.getBoundingClientRect();
+      const px = ((e.clientX - r.left) / r.width) * width;
+      let best = sorted[0], bd = Infinity;
+      for (const iso of sorted) { const dd = Math.abs(X(iso) - px); if (dd < bd) { bd = dd; best = iso; } }
+      cross.setAttribute("x1", X(best)); cross.setAttribute("x2", X(best)); cross.setAttribute("visibility", "visible");
+      const rows = series.map((s) => { const q = s.points.find((p) => p.x === best); return q ? { value: fmt(q.y), label: s.name, key: s.cls || "line-accent" } : null; }).filter(Boolean);
+      showTip(e, [...rows, { value: fmtShort(best), label: "" }]);
+    };
+    hit.addEventListener("pointerdown", onMove); hit.addEventListener("pointermove", onMove);
+    hit.addEventListener("pointerleave", () => cross.setAttribute("visibility", "hidden"));
+    root.appendChild(hit);
+    clear(host).appendChild(root);
+    if (legend) host.appendChild(el("div", { class: "legend" }, series.map((s) => el("span", { class: "legend-item" }, el("span", { class: `legend-line ${s.cls || "line-accent"}` }), s.name))));
+  }
+  return host;
+}
+
+// ── horizontal bars with a target band (sets per muscle) ──────────
+export function hbars({ rows, max, band = null, fmt = (v) => String(v) }) {
+  const host = el("div", { class: "chart hbars" });
+  requestAnimationFrame(() => {
+    const width = W(host), labelW = 78, valW = 34, rowH = 26, barH = 12;
+    const iw = width - labelW - valW;
+    const vmax = max || niceMax(Math.max(...rows.map((r) => r.value), band?.hi || 0));
+    const X = (v) => labelW + (Math.min(v, vmax) / vmax) * iw;
+    const height = rows.length * rowH + 6;
+    const root = svg("svg", { viewBox: `0 0 ${width} ${height}`, width: "100%", height, role: "img", "aria-label": "Sets per muscle" });
+    if (band) root.appendChild(svg("rect", { x: X(band.lo), y: 0, width: X(band.hi) - X(band.lo), height: height, class: "band" }));
+    rows.forEach((r, i) => {
+      const yy = i * rowH + 6;
+      root.appendChild(svg("text", { x: 0, y: yy + barH - 1, class: "row-label" }, r.label));
+      root.appendChild(svg("rect", { x: labelW, y: yy, width: iw, height: barH, rx: 3, class: "track" }));
+      if (r.value > 0) root.appendChild(svg("path", { d: barPath(labelW, yy, X(r.value) - labelW, barH), class: `bar ${r.dim ? "bar-dim" : ""}` }));
+      if (r.planned > 0) root.appendChild(svg("path", { d: barPath(X(r.value), yy, Math.max(0, X(r.value + r.planned) - X(r.value)), barH, 3), class: "bar bar-planned" }));
+      root.appendChild(svg("text", { x: width, y: yy + barH - 1, class: "val", "text-anchor": "end" }, fmt(r.value)));
+      const hit = svg("rect", { x: 0, y: yy - 6, width, height: rowH, class: "hit", "data-tip": "1", tabindex: "0", "aria-label": `${r.label}: ${fmt(r.value)} sets` });
+      const show = (e) => showTip(e.type === "focus" ? rectEvt(hit) : e, [{ value: `${fmt(r.value)} sets`, label: r.label }, ...(r.planned ? [{ value: `+${fmt(r.planned)}`, label: "next session" }] : [])]);
+      hit.addEventListener("pointerdown", show); hit.addEventListener("focus", show);
+      root.appendChild(hit);
+    });
+    clear(host).appendChild(root);
+  });
+  return host;
+}
+
+// ── sparkline (no axes; trend only) ──────────────────────────────
+export function sparkline(values, { w = 96, h = 30 } = {}) {
+  const v = values.filter((x) => x != null && isFinite(x));
+  const root = svg("svg", { viewBox: `0 0 ${w} ${h}`, width: w, height: h, class: "spark", "aria-hidden": "true" });
+  if (v.length < 2) return root;
+  const lo = Math.min(...v), hi = Math.max(...v), span = hi - lo || 1;
+  const X = (i) => 3 + (i / (v.length - 1)) * (w - 8), Y = (x) => 4 + (1 - (x - lo) / span) * (h - 8);
+  root.appendChild(svg("path", { d: v.map((x, i) => `${i ? "L" : "M"}${X(i).toFixed(1)},${Y(x).toFixed(1)}`).join(""), class: "line line-accent" }));
+  root.appendChild(svg("circle", { cx: X(v.length - 1), cy: Y(v.at(-1)), r: 3, class: "dot line-accent" }));
+  return root;
+}
+
+// ── tall segmented bar (HR zones) ─────────────────────────────────
+export function segBar(parts, fmt = (v) => String(v)) {
+  const total = parts.reduce((a, p) => a + p.value, 0) || 1;
+  const bar = el("div", { class: "segbar", role: "img", "aria-label": parts.map((p) => `${p.label} ${Math.round((p.value / total) * 100)}%`).join(", ") });
+  for (const p of parts) {
+    if (p.value <= 0) continue;
+    const share = p.value / total;
+    const pct = Math.round(share * 100);
+    const node = el("div", { class: `seg ${p.cls}`, style: { flexGrow: String(p.value) }, "data-tip": "1", tabindex: "0" },
+      share > 0.12 ? el("span", {}, `${pct}%`) : null);
+    const show = (e) => showTip(e.type === "focus" ? rectEvt(node) : e, [{ value: `${pct}% · ${fmt(p.value)}`, label: p.label, key: p.cls }]);
+    node.addEventListener("pointerdown", show); node.addEventListener("focus", show);
+    bar.appendChild(node);
+  }
+  return el("div", {}, bar, el("div", { class: "legend" }, parts.map((p) => el("span", { class: "legend-item" }, el("span", { class: `legend-swatch ${p.cls}` }), p.label))));
+}
+
+// ── training calendar heat map (minutes per day) ──────────────────
+export function heatCalendar({ days, weeks = 12, end, fmt = (v) => `${Math.round(v)} min` }) {
+  const host = el("div", { class: "chart heat" });
+  requestAnimationFrame(() => {
+    const width = W(host), m = { l: 16, t: 4, r: 2 };
+    const cols = weeks, gap = 3;
+    const cell = Math.min(22, Math.floor((width - m.l - m.r - gap * (cols - 1)) / cols));
+    const height = m.t + 7 * (cell + gap) + 16;
+    const vals = [...days.values()].filter((v) => v > 0).sort((a, b) => a - b);
+    const q = (p) => vals[Math.floor(p * (vals.length - 1))] || 0;
+    const cuts = [q(0.25), q(0.5), q(0.75)];
+    const level = (v) => (!v ? 0 : v <= cuts[0] ? 1 : v <= cuts[1] ? 2 : v <= cuts[2] ? 3 : 4);
+    const root = svg("svg", { viewBox: `0 0 ${width} ${height}`, width: "100%", height, role: "img", "aria-label": "Training calendar" });
+    ["M", "", "W", "", "F", "", "S"].forEach((t, r) => t && root.appendChild(svg("text", { x: 0, y: m.t + r * (cell + gap) + cell * 0.72, class: "tick" }, t)));
+    const endDate = parseDate(end);
+    const endMon = new Date(endDate); endMon.setDate(endMon.getDate() - ((endMon.getDay() + 6) % 7));
+    for (let c = 0; c < cols; c++) {
+      for (let r = 0; r < 7; r++) {
+        const d = new Date(endMon); d.setDate(d.getDate() - (cols - 1 - c) * 7 + r);
+        if (d > endDate) continue;
+        const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+        const v = days.get(iso) || 0;
+        const rect = svg("rect", { x: m.l + c * (cell + gap), y: m.t + r * (cell + gap), width: cell, height: cell, rx: 3, class: `heat-l${level(v)}`, "data-tip": "1", tabindex: "-1" });
+        rect.addEventListener("pointerdown", (e) => showTip(e, [{ value: v ? fmt(v) : "Rest", label: fmtShort(iso) }]));
+        root.appendChild(rect);
+      }
+    }
+    const ly = height - 4;
+    root.appendChild(svg("text", { x: width - 5 * (10 + 3) - 34, y: ly, class: "tick", "text-anchor": "end" }, "less"));
+    for (let l = 0; l <= 4; l++) root.appendChild(svg("rect", { x: width - (5 - l) * 13 - 30, y: ly - 9, width: 10, height: 10, rx: 2, class: `heat-l${l}` }));
+    root.appendChild(svg("text", { x: width - 2, y: ly, class: "tick", "text-anchor": "end" }, "more"));
+    clear(host).appendChild(root);
+  });
+  return host;
+}
+
+// ── line over a numeric x (minutes into a run) ─────────────────────
+/** points: [{x, y}] sorted by x. One series; optional reference line and band. */
+export function xyChart({ points, height = 150, xFmt = (v) => String(v), yFmt = (v) => String(v), ref = null, band = null, label = "Line chart" }) {
+  const host = el("div", { class: "chart" });
+  requestAnimationFrame(draw);
+  function draw() {
+    const pts = points.filter((p) => p.y != null && isFinite(p.y));
+    if (pts.length < 2) { clear(host).appendChild(el("p", { class: "empty" }, "No data.")); return; }
+    const width = W(host), m = { l: 34, r: 12, t: 12, b: 20 };
+    const iw = width - m.l - m.r, ih = height - m.t - m.b;
+    const x0 = pts[0].x, x1 = pts.at(-1).x;
+    const ys = pts.map((p) => p.y).concat(ref ? [ref.y] : [], band ? [band.lo, band.hi] : []);
+    const lo = Math.min(...ys), hi = Math.max(...ys), pad = (hi - lo || 1) * 0.08;
+    const [y0, y1] = niceRange(lo - pad, hi + pad);
+    const X = (v) => m.l + ((v - x0) / (x1 - x0 || 1)) * iw;
+    const Y = (v) => m.t + ih - ((v - y0) / (y1 - y0)) * ih;
+    const root = svg("svg", { viewBox: `0 0 ${width} ${height}`, width: "100%", height, role: "img", "aria-label": label });
+    for (const v of [y0, (y0 + y1) / 2, y1]) {
+      root.appendChild(svg("line", { x1: m.l, x2: width - m.r, y1: Y(v), y2: Y(v), class: "grid" }));
+      root.appendChild(svg("text", { x: m.l - 6, y: Y(v) + 3.5, class: "tick", "text-anchor": "end" }, yFmt(v)));
+    }
+    if (band) {
+      root.appendChild(svg("rect", { x: m.l, y: Y(band.hi), width: iw, height: Math.max(1, Y(band.lo) - Y(band.hi)), class: "band" }));
+      if (band.label) root.appendChild(svg("text", { x: m.l + 4, y: Y(band.hi) - 3, class: "tick" }, band.label));
+    }
+    if (ref) {
+      root.appendChild(svg("line", { x1: m.l, x2: width - m.r, y1: Y(ref.y), y2: Y(ref.y), class: "ref" }));
+      if (ref.label) root.appendChild(svg("text", { x: width - m.r, y: Y(ref.y) - 4, class: "tick", "text-anchor": "end" }, ref.label));
+    }
+    for (const v of [x0, (x0 + x1) / 2, x1]) root.appendChild(svg("text", { x: X(v), y: height - 5, class: "tick", "text-anchor": v === x0 ? "start" : v === x1 ? "end" : "middle" }, xFmt(v)));
+    root.appendChild(svg("path", { d: pts.map((p, i) => `${i ? "L" : "M"}${X(p.x).toFixed(1)},${Y(p.y).toFixed(1)}`).join(""), class: "line line-accent" }));
+    const cross = svg("line", { x1: 0, x2: 0, y1: m.t, y2: m.t + ih, class: "cross", visibility: "hidden" });
+    const dot = svg("circle", { r: 4, class: "dot line-accent", visibility: "hidden" });
+    root.appendChild(cross); root.appendChild(dot);
+    const hit = svg("rect", { x: m.l, y: m.t, width: iw, height: ih, class: "hit", "data-tip": "1", tabindex: "0", "aria-label": "Show values" });
+    const onMove = (e) => {
+      const r = root.getBoundingClientRect();
+      const vx = x0 + (((e.clientX - r.left) / r.width) * width - m.l) / iw * (x1 - x0);
+      let lo2 = 0, hi2 = pts.length - 1;
+      while (hi2 - lo2 > 1) { const mid = (lo2 + hi2) >> 1; if (pts[mid].x < vx) lo2 = mid; else hi2 = mid; }
+      const p = Math.abs(pts[lo2].x - vx) < Math.abs(pts[hi2].x - vx) ? pts[lo2] : pts[hi2];
+      cross.setAttribute("x1", X(p.x)); cross.setAttribute("x2", X(p.x)); cross.setAttribute("visibility", "visible");
+      dot.setAttribute("cx", X(p.x)); dot.setAttribute("cy", Y(p.y)); dot.setAttribute("visibility", "visible");
+      showTip(e, [{ value: yFmt(p.y), label: xFmt(p.x) }]);
+    };
+    hit.addEventListener("pointerdown", onMove); hit.addEventListener("pointermove", onMove);
+    hit.addEventListener("pointerleave", () => { cross.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden"); });
+    root.appendChild(hit);
+    clear(host).appendChild(root);
+  }
+  return host;
+}
+
+/** Average a long series into at most n buckets (keeps charts light). */
+export function downsample(xs, ys, n = 300) {
+  const out = [];
+  if (!xs?.length || !ys?.length) return out;
+  const step = Math.max(1, Math.ceil(xs.length / n));
+  for (let i = 0; i < xs.length; i += step) {
+    let sx = 0, sy = 0, k = 0;
+    for (let j = i; j < Math.min(xs.length, i + step); j++) { if (ys[j] == null) continue; sx += xs[j]; sy += ys[j]; k++; }
+    if (k) out.push({ x: sx / k, y: sy / k });
+  }
+  return out;
+}
