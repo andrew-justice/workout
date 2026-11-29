@@ -9,6 +9,7 @@ import { syncStrava, pasteHealth, importHealthFile, manualHealthSheet, APP_VERSI
 import { exportCsvBackup, restoreFromFiles, describeRestore } from "../backup.js";
 import { healthDays, saveHealthValue, METRIC_LABEL, CORE_METRICS } from "../health.js";
 import { importPlansText } from "./plans.js";
+import { getLocation, setLocation, searchPlaces, refreshForecast } from "../weather.js";
 import { pageHead, section, icon } from "./common.js";
 
 const saved = () => toast("Saved", 1200);
@@ -55,6 +56,7 @@ export async function render(root) {
   root.appendChild(await stravaSection(root));
   root.appendChild(await healthSection(root));
   root.appendChild(trainingSection());
+  root.appendChild(await weatherSection(root));
   root.appendChild(strengthSection(root));
   root.appendChild(feelSection(root));
   root.appendChild(await dataSection(root));
@@ -208,6 +210,44 @@ function trainingSection() {
       field("Hill penalty (s)", num("hillPenaltySec", { min: 0, max: 600 }), "Added to flat projections for Doomsday Hill."))));
 }
 
+// ── Weather ────────────────────────────────────────────────────────
+async function weatherSection(root) {
+  const loc = await getLocation();
+  const done = async (place) => {
+    await setLocation(place);
+    const fc = await refreshForecast({ force: true });
+    toast(fc ? `Forecasts for ${place.name}` : "Saved. The forecast will load when you're online.", 2500);
+    emit("data"); repaint(root);
+  };
+  const q = el("input", { class: "text-input", placeholder: "Town or ZIP code", "aria-label": "Town or ZIP code", enterkeyhint: "search" });
+  const results = el("div", { class: "place-results" });
+  const search = async () => {
+    const v = q.value.trim();
+    if (v.length < 2) { toast("Type a town or ZIP code"); return; }
+    results.textContent = "Searching…";
+    try {
+      const found = await searchPlaces(v);
+      results.textContent = "";
+      if (!found.length) results.appendChild(el("p", { class: "muted small" }, "Nothing found. Try the town's full name."));
+      for (const p of found) results.appendChild(el("button", { class: "btn outline full place-btn", onclick: () => done(p) }, p.name));
+    } catch (e) { results.textContent = ""; toast(navigator.onLine === false ? "You're offline" : e.message || "Search failed"); }
+  };
+  q.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); search(); } });
+  const here = () => {
+    if (!navigator.geolocation) { toast("This browser can't share location"); return; }
+    navigator.geolocation.getCurrentPosition((pos) => done({ name: "Your location", lat: pos.coords.latitude, lon: pos.coords.longitude }),
+      (err) => toast(err.code === 1 ? "Location is turned off for this app. Search for a town instead." : "Couldn't get your location"), { timeout: 15000, maximumAge: 3600000 });
+  };
+  return section("Weather", el("div", { class: "card form" },
+    el("p", { class: "muted small" }, "Today checks the forecast for your planned runs. When ice, snow, a storm, heavy rain or a dangerous wind chill lines up with your usual run time, it offers the BikeErg or a drier day that week. The place you pick stays on this phone; only its coordinates go to Open-Meteo, rounded to about a kilometer."),
+    el("div", { class: "row gap wrap place-now" }, el("span", { class: "grow" }, loc ? el("strong", {}, loc.name) : el("span", { class: "muted" }, "No place set: weather checks are off")),
+      loc ? el("button", { class: "btn ghost small", onclick: async () => { await setLocation(null); emit("data"); repaint(root); } }, "Clear") : null),
+    el("div", { class: "row gap" }, q, el("button", { class: "btn outline", onclick: search }, "Search")),
+    results,
+    el("button", { class: "btn outline full", onclick: here }, "Use my location"),
+    el("p", { class: "muted small" }, "Forecasts: ", el("a", { href: "https://open-meteo.com/", target: "_blank", rel: "noopener" }, "Open-Meteo"), " (CC BY 4.0).")));
+}
+
 // ── Strength ───────────────────────────────────────────────────────
 function strengthSection(root) {
   const plans = activePlans();
@@ -227,6 +267,9 @@ function strengthSection(root) {
     el("div", { class: "grid2" },
       field("Weekly sets, low", num("muscleTargetLo", { min: 4, max: 30 })),
       field("Weekly sets, high", num("muscleTargetHi", { min: 6, max: 40 }))),
+    el("h4", {}, "Readiness"),
+    el("p", { class: "muted small" }, "On a Go easy day the logger drops one set per exercise and holds the weights; on a Recover day it caps exercises at 2 sets, about 10% lighter. The session has a switch back to the full workout."),
+    el("div", { class: "toggle-row" }, onOff("readyLifts", "Trim lifts on low-readiness days")),
     el("h4", {}, "Equipment"),
     el("p", { class: "muted small" }, "Targets land on weights your gear can be set to (lb). At the top setting they switch to more reps, slower lowering or pauses."),
     el("p", { class: "sub-label" }, "Dumbbells (lb)"),

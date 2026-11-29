@@ -3,7 +3,7 @@
 // Wording follows the neighborhood-loop revision: easy/long runs are governed by
 // HR ≤ 145 (walk the steep climbs), harder sessions by effort and HR, not pace.
 
-import { weekStart, daysBetween, weekday } from "../util.js";
+import { weekStart, daysBetween, weekday, addDays } from "../util.js";
 import { state } from "../store.js";
 
 export const PLAN = { name: "Husky to Bloomsday", start: "2026-11-02", race: "2027-05-02" };
@@ -322,11 +322,12 @@ function baseSessions(iso) {
 }
 
 /**
- * Prescribed sessions for a local date, after any moves (state.planMoves: {id: {to}}, same week only).
+ * Prescribed sessions for a local date, after any moves (state.planMoves: {id: {to}}, same week only)
+ * and weather swaps (state.planSwaps: {id: {to: "erg", reason}}).
  * A moved run takes the place of that day's easy run; it never stacks on top of it.
  */
 export function sessionsFor(iso) {
-  const moves = state.planMoves || {};
+  const moves = state.planMoves || {}, swaps = state.planSwaps || {};
   const own = baseSessions(iso).filter((s) => !moves[s.id]);
   const incoming = [];
   for (const [id, mv] of Object.entries(moves)) {
@@ -335,9 +336,21 @@ export function sessionsFor(iso) {
     const orig = baseSessions(from)[+i];
     if (orig && weekStart(from) === weekStart(iso)) incoming.push({ ...orig, id, date: iso, movedFrom: from });
   }
-  if (!incoming.length) return own;
   const runIn = incoming.some((s) => s.kind === "run" || s.kind === "race");
-  return [...own.filter((s) => !(runIn && s.kind === "run" && !s.key)), ...incoming];
+  const list = incoming.length ? [...own.filter((s) => !(runIn && s.kind === "run" && !s.key)), ...incoming] : own;
+  return list.map((s) => (swaps[s.id]?.to === "erg" && s.kind === "run" ? ergSwap(s, swaps[s.id]) : s));
+}
+
+/** A run done on the BikeErg instead (bad weather): same time, same intent, heart rate as the guide. */
+function ergSwap(s, sw) {
+  const mins = Math.max(20, Math.round((s.run || s.mins || 30) / 5) * 5);
+  const hard = s.key && !["long", "easy", "check", "rw"].includes(s.type);
+  const why = sw.reason ? `${sw.reason}, so ` : "";
+  return { ...s, kind: "erg", optional: false, steps: null, mins, swap: { kind: s.kind, type: s.type, title: s.title, reason: sw.reason || "" },
+    title: `BikeErg ${mins} min · for ${s.title}`,
+    detail: hard
+      ? `${why}the BikeErg instead: 10 min easy → the run's work and recovery by heart rate (bike HR runs about 5–10 beats lower than running, so aim for the bottom of each band) → easy to ${mins} min.`
+      : `${why}the BikeErg instead: ${mins} min easy, 100–115 W at 85–95 rpm, HR ≤${cap()}.` };
 }
 export function planStatus(iso) {
   if (iso < PLAN.start) return { state: "before", daysToStart: daysBetween(iso, PLAN.start) };
@@ -345,11 +358,13 @@ export function planStatus(iso) {
   const w = weekFor(iso);
   return { state: "on", week: w, phase: phaseFor(iso), daysToRace: daysBetween(iso, PLAN.race) };
 }
-/** Planned running minutes for the week containing iso. */
+/** Planned running minutes for the week containing iso (after moves and weather swaps). */
 export function plannedRunMinutes(iso) {
   const w = weekFor(iso);
   if (!w) return null;
-  return Object.values(w.days).flat().reduce((a, s) => a + (s.kind === "run" || s.kind === "race" ? s.run || 0 : 0), 0);
+  let total = 0;
+  for (let i = 0; i < 7; i++) for (const s of sessionsFor(addDays(w.monday, i))) if (s.kind === "run" || s.kind === "race") total += s.run || 0;
+  return total;
 }
 
 /** Apple Watch custom-workout recipe derived from a session's steps. */

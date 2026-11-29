@@ -7,7 +7,18 @@ import { state } from "../store.js";
 import { sessionsFor } from "./run-plan.js";
 import { completion } from "../analytics.js";
 
-export async function loadMoves() { state.planMoves = (await kv.get("planMoves")) || {}; }
+export async function loadMoves() {
+  state.planMoves = (await kv.get("planMoves")) || {};
+  state.planSwaps = (await kv.get("planSwaps")) || {};
+}
+
+/** Do a run on the BikeErg instead (reason: "Freezing rain" etc.); reason = null puts the run back. */
+export async function swapSession(id, reason) {
+  const m = { ...(state.planSwaps || {}) };
+  if (reason != null) m[id] = { to: "erg", reason, at: Date.now() }; else delete m[id];
+  state.planSwaps = m;
+  await kv.set("planSwaps", m);
+}
 
 /** Move a session (by id) to another date this week; to = null puts it back. */
 export async function moveSession(id, to) {

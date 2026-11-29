@@ -35,6 +35,7 @@ export const DEFAULT_SETTINGS = {
   liftDayC: "Upper C · Arms & Delts (optional)",
   muscleTargetLo: 10,
   muscleTargetHi: 20,
+  readyLifts: "on",   // trim sets and hold or lighten weights on Go easy / Recover days
   // gear: Bowflex 1090 dumbbells, barbell/curl bar, 840 kettlebell (lb)
   equipDbMin: 10, equipDbMax: 90, equipDbStep: 5,
   equipBbMin: 20, equipBbMax: 180, equipBbStep: 5,

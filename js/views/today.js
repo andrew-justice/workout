@@ -1,17 +1,19 @@
 // today.js — the daily screen: readiness, today's sessions, the week, last run, coach notes, data pipes.
-import { el, today, fmtLong, addDays, weekStart, DOW, relDay, mi, fmtDur, pace, paceFromSpeed, sheet, emit, signed, fmtDay, parseDate, daysBetween, weekday, round } from "../util.js";
+import { el, today, fmtLong, addDays, weekStart, DOW, relDay, mi, fmtDur, pace, paceFromSpeed, sheet, emit, signed, fmtDay, parseDate, daysBetween, weekday, round, toast, timeAgo } from "../util.js";
 import { state } from "../store.js";
 import { kv } from "../db.js";
 import { loadAll, setCheck, streamsFor } from "../data.js";
-import { sessionsFor, planStatus, plannedRunMinutes, PLAN } from "../plans/run-plan.js";
+import { sessionsFor, planStatus, plannedRunMinutes, PLAN, weekFor } from "../plans/run-plan.js";
 import { readiness, completion, analyzeRun, coachNotes, weekly, isRun, liftInsights } from "../analytics.js";
 import { section, icon, statusChip, gradeChip, statTile, KIND_ICON, emptyState } from "./common.js";
 import { recoveryScore, trainingContext, runLoadRatio } from "../insights.js";
-import { missedKeyRuns, moveTargets, moveSession } from "../plans/adapt.js";
+import { missedKeyRuns, moveTargets, moveSession, swapSession } from "../plans/adapt.js";
+import { cachedForecast, refreshForecast, weatherFlags, spanText } from "../weather.js";
 import { sparkline } from "../charts.js";
 import { liftTarget } from "./lift.js";
-import { startSession } from "./session.js";
+import { startSession, trimSets } from "./session.js";
 import { briefCard, plannedFor } from "./run.js";
+import { weekSummary, defaultWeek } from "./review.js";
 import { syncStrava, pasteHealth, pipeStatus } from "../actions.js";
 
 const enc = encodeURIComponent;
@@ -42,9 +44,17 @@ export async function render(root) {
   }
 
   const ctx = trainingContext(data, s, d, 30);
-  root.appendChild(readinessCard(data, d, ctx));
+  const rd = readiness(data.days, data.acts, d, s);
+  root.appendChild(readinessCard(data, d, ctx, rd));
   const moved = adaptCard(data, d);
   if (moved) root.appendChild(moved);
+
+  // Weather: a planned run in the next three days that ice, snow, storms or heavy rain would spoil.
+  const fc = await cachedForecast();
+  const keep = (await kv.get("weatherKeep")) || {};
+  const wx = weatherFlags(data, fc, { date: d, keep });
+  for (const f of wx.slice(0, 2)) root.appendChild(weatherCard(f, d, fc));
+  checkWeather(data, d, keep, wx);
 
   // Today's sessions
   const sess = sessionsFor(d);
@@ -52,10 +62,21 @@ export async function render(root) {
   const list = el("div", { class: "stack" });
   for (const se of sess) {
     if (se.kind === "run" || se.kind === "race") { list.appendChild(briefCard(se, d, data, { compact: true })); continue; }
-    list.appendChild(sessionCard(se, completion(se, dayActs, daySets, data.checks)));
+    list.appendChild(sessionCard(se, completion(se, dayActs, daySets, data.checks), rd));
   }
   if (!sess.length) list.appendChild(emptyState(ps.state === "on" ? "Nothing prescribed today." : "No plan for today."));
   root.appendChild(section("Today", list));
+
+  // Sundays and Mondays: the week in review.
+  if (weekday(d) === 6 || weekday(d) === 0) {
+    const mon = defaultWeek(d), sum = weekSummary(data, mon, d), w = weekFor(mon);
+    if (sum.due) root.appendChild(el("a", { class: "card review-link", href: "#review" },
+      icon("stats", "kind-ico"),
+      el("div", { class: "grow" }, el("div", { class: "eyebrow" }, weekday(d) === 6 ? "This week" : "Last week"),
+        el("div", { class: "card-title" }, `${w ? `Week ${w.n} ` : ""}review`),
+        el("div", { class: "muted small" }, `${sum.done} of ${sum.due} sessions${sum.prs ? ` · ${sum.prs} PR${sum.prs > 1 ? "s" : ""}` : ""}${sum.miles ? ` · ${round(sum.miles, 1)} mi` : ""}`)),
+      icon("chev")));
+  }
 
   root.appendChild(weekStrip(data, d));
   if (ps.state === "on") root.appendChild(weekTiles(data, d));
@@ -100,9 +121,8 @@ export async function render(root) {
   root.appendChild(await pipesRow(data));
 }
 
-function readinessCard(data, d, ctx) {
+function readinessCard(data, d, ctx, r) {
   const s = state.settings;
-  const r = readiness(data.days, data.acts, d, s);
   const label = { good: "Ready", warn: "Go easy", bad: "Recover", unknown: "No data" }[r.level];
   const card = el("section", { class: `card readiness lvl-${r.level}` },
     el("div", { class: "readiness-head" }, el("h3", { class: "card-title" }, "Readiness"), statusChip(r.level, label)));
@@ -154,14 +174,51 @@ function adaptCard(data, d) {
       el("button", { class: "btn ghost", onclick: async () => { await setCheck(se.id, false); emit("data"); } }, "Let it go")));
 }
 
-function sessionCard(se, st) {
+/** A run that bad weather threatens: do it on the BikeErg, move it to a drier day, or keep it. */
+function weatherCard(f, d, fc) {
+  const se = f.session, b = f.bad;
+  const dayName = (iso) => (iso === d ? "today" : iso === addDays(d, 1) ? "tomorrow" : DOW[weekday(iso)]);
+  const when = dayName(f.day).replace(/^./, (c) => c.toUpperCase());
+  const feels = b.feels < b.lo - 3 ? `, feels like ${b.feels}°F` : "";
+  return el("section", { class: `card weather wx-${b.kind}` },
+    el("div", { class: "eyebrow" }, `Weather · ${when} ${spanText(f.win.a, f.win.b)}`),
+    el("h3", { class: "card-title" }, se.title),
+    el("p", { class: "small" }, `${b.label}: ${b.why}. ${b.lo}°F${feels}.`),
+    el("div", { class: "btn-row" },
+      el("button", { class: "btn accent", onclick: async () => { await swapSession(se.id, b.label); toast("On the BikeErg instead"); emit("data"); } }, icon("erg"), "BikeErg instead"),
+      f.alt ? el("button", { class: "btn outline", onclick: async () => { await moveSession(se.id, f.alt.day); toast(`Moved to ${fmtDay(f.alt.day)}`); emit("data"); } }, `Move to ${dayName(f.alt.day)}`) : null,
+      el("button", { class: "btn ghost", onclick: async () => {
+        const k = (await kv.get("weatherKeep")) || {}; k[se.id] = Date.now(); await kv.set("weatherKeep", k); emit("data");
+      } }, "Keep it")),
+    f.alt ? el("p", { class: "muted small" }, `${dayName(f.alt.day).replace(/^./, (c) => c.toUpperCase())} at your usual time: ${f.alt.brief}.`) : null,
+    el("p", { class: "muted small wx-credit" }, `${fc.place ? `${fc.place} · ` : ""}forecast by `,
+      el("a", { href: "https://open-meteo.com/", target: "_blank", rel: "noopener" }, "Open-Meteo"), `, ${timeAgo(fc.at)}`));
+}
+
+// Check the forecast in the background (it's on file from the last hour, or fetched now) and redraw if the flags change.
+let weatherCheckedAt = 0;
+function checkWeather(data, d, keep, shown) {
+  if (Date.now() - weatherCheckedAt < 5 * 60 * 1000) return;
+  weatherCheckedAt = Date.now();
+  const sig = (xs) => xs.map((f) => `${f.session.id}:${f.bad.kind}:${f.alt?.day || ""}`).join("|");
+  refreshForecast().then((fc) => { if (fc && sig(weatherFlags(data, fc, { date: d, keep })) !== sig(shown)) emit("data"); }).catch(() => {});
+}
+
+function sessionCard(se, st, rd) {
+  // A lift on a low-readiness day: say up front what the logger will trim.
+  const n = se.sets || 3;
+  const trim = se.kind === "lift" && !st && state.settings.readyLifts !== "off" && (rd?.level === "bad" || rd?.level === "warn")
+    ? (rd.level === "bad" ? `Recovery day: the logger will cap it at ${trimSets(n, "recover")} sets per exercise, about 10% lighter.`
+      : trimSets(n, "easy") < n ? "Go-easy day: the logger will drop one set per exercise and hold the weights." : "Go-easy day: the logger will hold the weights.") : null;
   const card = el("section", { class: `card session kind-${se.kind}` },
     el("div", { class: "session-head" },
       icon(KIND_ICON[se.kind] || "wave", "kind-ico"),
       el("div", { class: "grow" }, el("div", { class: "card-title" }, se.title), se.optional ? el("span", { class: "chip" }, "Optional") : null,
-        se.movedFrom ? el("span", { class: "muted small block" }, `Moved from ${fmtDay(se.movedFrom)}`) : null),
+        se.movedFrom ? el("span", { class: "muted small block" }, `Moved from ${fmtDay(se.movedFrom)}`) : null,
+        se.swap ? el("span", { class: "muted small block" }, `In place of the run: ${se.swap.reason.toLowerCase() || "weather"}`) : null),
       st ? statusChip(st, st === "done" ? "Done" : "Skipped") : null),
-    el("p", { class: "muted small" }, se.detail));
+    el("p", { class: "muted small" }, se.detail),
+    trim ? el("p", { class: "small trim-note" }, icon("heart"), trim) : null);
   const row = el("div", { class: "btn-row" });
   if (se.kind === "lift" && !st) {
     const t = liftTarget(se.lift);
@@ -170,6 +227,7 @@ function sessionCard(se, st) {
   } else if (!st) row.appendChild(el("button", { class: "btn outline", onclick: async () => { await setCheck(se.id, true); emit("data"); } }, icon("check"), "Done"));
   if (!st) row.appendChild(el("button", { class: "btn ghost", onclick: async () => { await setCheck(se.id, false); emit("data"); } }, "Skip"));
   else row.appendChild(el("button", { class: "btn ghost small", onclick: async () => { await setCheck(se.id, null); emit("data"); } }, "Undo"));
+  if (se.swap && !st) row.appendChild(el("button", { class: "btn ghost", onclick: async () => { await swapSession(se.id, null); emit("data"); } }, "Run it after all"));
   card.appendChild(row);
   return card;
 }

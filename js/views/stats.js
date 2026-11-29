@@ -7,7 +7,7 @@ import { weekFor, phaseFor, sessionsFor } from "../plans/run-plan.js";
 import { FOCUS_GROUPS, GROUP_LABEL, GROUPS, isWarmup, canon } from "../library.js";
 import { columnChart, lineChart, hbars, sparkline, heatCalendar, chartCard } from "../charts.js";
 import { trainingContext, formLabel, runLoadRatio, personalRates, plannedLoad, projectForm, recoveryScore, weeklyMean, isEasyRun, avgEfficiency,
-  ergSessions, setQuality, sleepEffect, gainRate, matchLifts, changeOver } from "../insights.js";
+  ergSessions, setQuality, sleepEffect, gainRate, matchLifts, changeOver, strengthForWeight, bodyWeights } from "../insights.js";
 import { muscleMap } from "../musclemap.js";
 import { MEASURES, measureSeries } from "./body.js";
 import { pageHead, section, emptyState, icon } from "./common.js";
@@ -30,8 +30,9 @@ export async function render(root) {
       root.innerHTML = ""; render(root);
     } }, k))));
 
-  root.appendChild(el("div", { class: "chips-row jump" }, [["running", "Running"], ["load", "Load"], ["recovery", "Recovery"], ["strength", "Strength"], ["body", "Body"], ["records", "Records"]].map(([id, label]) =>
-    el("button", { class: "chip small", onclick: () => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }) }, label))));
+  root.appendChild(el("div", { class: "chips-row jump" }, el("a", { class: "chip small on", href: "#review" }, "Weekly review"),
+    [["running", "Running"], ["load", "Load"], ["recovery", "Recovery"], ["strength", "Strength"], ["body", "Body"], ["records", "Records"]].map(([id, label]) =>
+      el("button", { class: "chip small", onclick: () => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }) }, label))));
 
   const rows = weekly(data.acts, data.sets, nW, d);
   const inRange = (iso) => iso >= from && iso <= d;
@@ -65,7 +66,7 @@ export async function render(root) {
       columnChart({ data: rows.map((r) => ({ label: md(r.week), value: r.longestMin, tip: `Week of ${fmtShort(r.week)}` })), partialLast: true, fmt: (v) => `${Math.round(v)}` }),
       { cols: ["Week", "Longest (min)"], rows: rows.map((r) => [md(r.week), r.longestMin || "—"]) }));
     const efW = weeklyMean(runs.filter((a) => isEasyRun(a, s)), (a) => a.date, (a) => a.drv?.ef ?? avgEfficiency(a), from, d);
-    if (efW.length >= 2) run.appendChild(chartCard("Aerobic efficiency", "Metres per heartbeat on easy runs, hills adjusted where there's a heart-rate stream. Up = more ground per beat: the engine growing even when pace looks flat.",
+    if (efW.length >= 2) run.appendChild(chartCard("Aerobic efficiency", "Meters per heartbeat on easy runs, hills adjusted where there's a heart-rate stream. Up = more ground per beat: the engine growing even when pace looks flat.",
       lineChart({ series: [{ name: "Efficiency", points: efW }], minSpan: 0.12, fmt: (v) => v.toFixed(2) }),
       { cols: ["Week", "m per beat", "Runs"], rows: efW.slice().reverse().map((p) => [md(p.x), p.y.toFixed(2), p.n]) }));
     const cadW = weeklyMean(runs, (a) => a.date, (a) => a.drv?.cad ?? (a.cadence ? a.cadence * 2 : null), from, d);
@@ -224,6 +225,8 @@ export async function render(root) {
         tips.length ? el("div", { class: "notes" }, tips) : null)));
     }
     str.appendChild(keyLifts(data, from));
+    const spp = strengthPerPound(data, from, d);
+    if (spp) str.appendChild(spp);
     const sess = liftSessions(ws).slice(0, 8);
     str.appendChild(chartCard("Recent sessions", "Tap a date for the whole day.", el("div", { class: "table-wrap" }, el("table", { class: "data-table" },
       el("thead", {}, el("tr", {}, ["Date", "Workout", "Sets", "Volume", "Top e1RM"].map((h) => el("th", {}, h)))),
@@ -379,13 +382,39 @@ function prettyName(key, sets) {
 }
 
 /** e1RM trend for the lifts in the current plan (plus the most-trained others). */
-function keyLifts(data, from) {
+/** The lifts worth trending: the current plan's, then whatever else was logged most in the period. */
+function keyLiftKeys(data, from) {
   const plans = activePlans();
   const plan = plans[state.settings.liftPlan] || Object.values(plans)[0] || {};
   const inPlan = [...new Set(Object.values(plan).flat().map((it) => it.exercise).filter((n) => n && !isWarmup(n)))];
   const counts = new Map();
   for (const x of workingSets(data.sets)) if (x.date >= from) counts.set(canon(x.exercise), (counts.get(canon(x.exercise)) || 0) + 1);
-  const names = [...new Set([...inPlan.map(canon), ...[...counts.entries()].sort((a, b) => b[1] - a[1]).map(([k]) => k)])].slice(0, 12);
+  return { keys: [...new Set([...inPlan.map(canon), ...[...counts.entries()].sort((a, b) => b[1] - a[1]).map(([k]) => k)])].slice(0, 12), counts };
+}
+
+/** Estimated maxes per pound of body weight for the most-logged lifts. */
+function strengthPerPound(data, from, d) {
+  const { keys, counts } = keyLiftKeys(data, from);
+  const pick = keys.filter((k) => (counts.get(k) || 0) >= 6).sort((a, b) => (counts.get(b) || 0) - (counts.get(a) || 0)).slice(0, 6);
+  const r = strengthForWeight(data, pick, from, d);
+  if (!r) return bodyWeights(data).length ? null
+    : el("p", { class: "muted small" }, "Strength for your weight needs body weight: a smart scale through Apple Health, or Settings → Body weight.");
+  const pct = (v, dg = 1) => `${v > 0.05 ? "+" : v < -0.05 ? "−" : ""}${fmtNum(Math.abs(v), dg)}%`;
+  const kind = r.change > 1 ? "up" : r.change < -1 ? "warn" : "info";
+  const verdict = r.change > 1 ? "strength is outpacing weight" : r.change < -1 ? "weight is outpacing strength: keep the gain slow" : "strength and weight are moving together";
+  return chartCard("Strength for your weight", "Estimated 1RM ÷ body weight, each lift's best session per week. It climbs only when strength grows faster than weight. Dumbbell lifts count one dumbbell.",
+    el("div", {},
+      el("div", { class: "lift-trends" }, r.rows.map((x) => el("a", { class: "lt-row", href: `#stats/ex/${encodeURIComponent(x.key)}` },
+        el("span", { class: "lt-name" }, prettyName(x.key, data.sets)),
+        sparkline(x.pts.map((p) => p.y), { w: 84, h: 26 }),
+        el("span", { class: "lt-val mono" }, `${fmtNum(x.ratio, 2)}×`),
+        el("span", { class: `lt-delta mono ${x.change > 0.5 ? "up" : x.change < -0.5 ? "down" : ""}` }, pct(x.change, 0))))),
+      note(kind, "Per pound", `Across these lifts, estimated maxes ${pct(r.e1rmChange)} while body weight went ${pct(r.bwChange)}: ${pct(r.change)} per pound, so ${verdict}.`)),
+    { cols: ["Lift", "e1RM (lb)", "Body wt (lb)", "Per lb", "Change"], rows: r.rows.map((x) => [prettyName(x.key, data.sets), Math.round(x.e1rm), fmtNum(x.bw, 1), `${fmtNum(x.ratio, 2)}×`, pct(x.change)]) });
+}
+
+function keyLifts(data, from) {
+  const names = keyLiftKeys(data, from).keys;
   const rows = [];
   for (const key of names) {
     const hist = exerciseHistory(data.sets, key).filter((h) => h.date >= from && h.e1rm > 0);
