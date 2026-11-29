@@ -157,6 +157,68 @@ ok(hcount.n >= 45 && hcount.w > 170 && hcount.sleep > 300 && hcount.vo2 === 45.6
 await shot("01-today");
 ok(await noOverflow(), "Today fits the phone width");
 
+// ── 2b. what real shortcuts produce: other date formats, pipe lines, codes ──
+console.log("\n2b. Health formats");
+const hf = await page.evaluate(async () => {
+  const h = await import(new URL("js/health.js", location.href).href);
+  const now = new Date(2026, 10, 28, 9, 0);
+  const iso = (d) => (d ? d.toISOString() : null);
+  const dates = {
+    isoOffset: iso(h.parseShortcutDate("2026-11-28T06:51:00-05:00")),
+    spaced: iso(h.parseShortcutDate("2026-11-28 06:51")),
+    rfc: iso(h.parseShortcutDate("2025-03-07 07:03:49 -0700")),
+    medium: iso(h.parseShortcutDate("Nov 28, 2026 at 6:51 AM")),
+    long: iso(h.parseShortcutDate("Saturday, November 28, 2026 at 6:51 PM")),
+    numeric: iso(h.parseShortcutDate("11/28/26, 6:51 AM")),
+    today: iso(h.parseShortcutDate("Today at 6:51 AM", now)),
+    yesterday: iso(h.parseShortcutDate("Yesterday at 11:02 PM", now)),
+    dateOnly: iso(h.parseShortcutDate("2026-11-28")),
+  };
+  const nums = ["10,234", "52 count/min", "52,3", "1,234.5 kcal", "0.188"].map(h.parseNumber);
+  const stages = ["Core", "Deep", "REM", "Awake", "In Bed", "Asleep", "Asleep (Unspecified)", "0", "1", "2", "3", "4", "5", "Nonsense"].map(h.sleepStage);
+  // A Repeat-with-Each sleep export (pipe lines, default date format), and a metric as pipe lines.
+  const night = ["Nov 27, 2026 at 11:00 PM | Nov 28, 2026 at 1:00 AM | Core", "Nov 28, 2026 at 1:00 AM | Nov 28, 2026 at 2:00 AM | Deep",
+    "Nov 28, 2026 at 2:00 AM | Nov 28, 2026 at 2:10 AM | Awake", "Nov 28, 2026 at 2:10 AM | Nov 28, 2026 at 6:10 AM | REM"];
+  const piped = h.aggregate(h.parseWTH(["WTH1", "#sleep", ...night, "#rhr", "2026-11-28T06:51:00-05:00 | 52 count/min", "2026-11-27T06:40:00-05:00 | 54 count/min"].join("\n")));
+  const bare = h.aggregate(h.parseWTH(["WTH1", ...night].join("\n")));
+  // The same night from two sources, one written as HealthKit codes: counted once.
+  const codes = night.map((l) => l.replace("Core", "3").replace("Deep", "4").replace("Awake", "2").replace("REM", "5").replace(" at 11:00 PM", " at 11:05 PM"));
+  const twice = h.aggregate(h.parseWTH(["WTH1", "#sleep", ...night, ...codes].join("\n")));
+  const d28 = (r) => r.days.find((x) => x.date === "2026-11-28") || {};
+  return { dates, nums, stages, piped: d28(piped), rhr: piped.days.map((x) => x.rhr).filter(Boolean), bare: d28(bare), twice: d28(twice) };
+});
+const D = hf.dates;
+ok(D.isoOffset === "2026-11-28T11:51:00.000Z" && D.spaced === "2026-11-28T11:51:00.000Z" && D.rfc === "2025-03-07T14:03:49.000Z",
+  `ISO-style dates, with and without offsets (${D.isoOffset}, ${D.spaced}, ${D.rfc})`);
+ok(D.medium === "2026-11-28T11:51:00.000Z" && D.long === "2026-11-28T23:51:00.000Z" && D.numeric === "2026-11-28T11:51:00.000Z",
+  `Shortcuts' default date formats, incl. the narrow space before AM (${D.medium}, ${D.long}, ${D.numeric})`);
+ok(D.today === "2026-11-28T11:51:00.000Z" && D.yesterday === "2026-11-28T04:02:00.000Z" && D.dateOnly === "2026-11-28T17:00:00.000Z",
+  `"Today/Yesterday at …" and date-only values (${D.today}, ${D.yesterday}, ${D.dateOnly})`);
+ok(JSON.stringify(hf.nums) === JSON.stringify([10234, 52, 52.3, 1234.5, 0.188]), `numbers with separators and units (${hf.nums.join(", ")})`);
+ok(hf.stages.join() === "core,deep,rem,awake,inbed,asleep,asleep,inbed,asleep,awake,core,deep,rem,", `sleep stage names and HealthKit codes 0–5 (${hf.stages.join(" ")})`);
+ok(hf.piped.sleepMin === 420 && hf.piped.deepMin === 60 && hf.piped.remMin === 240 && hf.piped.awakeMin === 10 && hf.bare.sleepMin === 420,
+  `"start | end | value" sleep lines, with or without a #sleep header (${hf.piped.sleepMin} / ${hf.bare.sleepMin} min)`);
+ok(hf.rhr.join() === "54,52", `"date | value" metric lines (${hf.rhr.join(", ")})`);
+ok(hf.twice.sleepMin === 420 && hf.twice.deepMin + hf.twice.remMin + hf.twice.coreMin <= 421, `a night written by two sources counts once (${hf.twice.sleepMin} min)`);
+
+// VO₂ max: Shortcuts can't read it, so Settings takes it by hand.
+await go("#settings");
+const healthCard = (await page.locator("#health").textContent()) || "";
+ok(/Allow Sharing Large Amounts of Data/.test(healthCard) && /Active Calories/.test(healthCard) && /not “Sleep Analysis”/.test(healthCard) && !/VO2 Max ›/.test(healthCard),
+  "shortcut guide uses Shortcuts' type names (Sleep, Active Calories) and the large-data setting");
+ok(!/Not in the last paste/.test(healthCard), "no missing-metric warning after a full paste");
+const vo2Date = await page.locator("#vo2 input[type=date]").inputValue();
+await page.locator("#vo2 input[type=number]").fill("46.1");
+await page.locator("#vo2 button", { hasText: "Add" }).click();
+await page.waitForTimeout(700);
+const vo2Row = await idb(async (d) => {
+  const db = await new Promise((r) => { const q = indexedDB.open("workout-tracker"); q.onsuccess = () => r(q.result); });
+  const row = await new Promise((r) => { const q = db.transaction("health").objectStore("health").get(d); q.onsuccess = () => r(q.result); });
+  db.close(); return row;
+}, vo2Date);
+ok(vo2Row?.vo2 === 46.1 && vo2Row?.rhr != null, `VO₂ max typed in Settings lands on that day's Health row (${vo2Row?.vo2}, resting HR kept: ${vo2Row?.rhr})`);
+ok(/46\.1 ml\/kg\/min/.test(await text()), "the reading is listed under VO₂ max");
+
 // ── 3. every tab renders ───────────────────────────────────────────
 console.log("\n3. Tabs");
 for (const [hash, expect] of [["#lift", /Up next|Today/i], ["#run", /Race projection/i], ["#stats", /Running minutes per week/i], ["#log", /Holiday 10K/i], ["#settings", /Connected/i]]) {

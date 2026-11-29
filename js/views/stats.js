@@ -95,6 +95,10 @@ export async function render(root) {
   if (vo2.length >= 2) rec.appendChild(chartCard("VO₂ max (Apple Watch estimate)", "Rises slowly with aerobic fitness.",
     lineChart({ series: [{ name: "VO₂ max", points: vo2 }], fmt: (v) => fmtNum(v, 1) }),
     { cols: ["Date", "ml/kg/min"], rows: vo2.slice().reverse().map((p) => [md(p.x), p.y]) }));
+  else if (rhr.length || hrv.length) rec.appendChild(el("p", { class: "muted small" },
+    vo2.length ? `VO₂ max ${fmtNum(vo2[0].y, 1)} on ${md(vo2[0].x)}; the trend starts with the next reading. Add readings in `
+      : "No VO₂ max yet. Shortcuts can't read it, so add it from the Health app's Cardio Fitness page in ",
+    el("a", { href: "#settings" }, "Settings → Apple Health"), "."));
   const stepDays = days.filter((x) => x.steps);
   if (stepDays.length >= 7) {
     const data3 = rows.map((r) => { const w = stepDays.filter((x) => weekStart(x.date) === r.week); return { label: md(r.week), value: w.length ? mean(w.map((x) => x.steps)) : 0, tip: `Week of ${fmtShort(r.week)}` }; });

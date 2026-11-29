@@ -3,7 +3,7 @@
 // and the page offers a reload. Strava, Health and anything off-site go straight
 // to the network. The sibling Erg Race app (./erg-race/) has its own worker.
 
-const VERSION = "wt-v2.0.0";
+const VERSION = "wt-v2.0.1";
 const SHELL = [
   "./", "./index.html", "./manifest.webmanifest", "./css/app.css",
   "./icons/icon-192.png", "./icons/icon-512.png", "./icons/apple-touch-icon.png",

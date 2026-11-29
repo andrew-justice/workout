@@ -7,7 +7,7 @@ The app is one home-screen web app with five tabs:
 | **Today** | Readiness (resting HR, HRV, sleep), today's prescribed sessions with Start / Coach / Done / Skip, the week at a glance, the last run's grade, coach notes, and the three data pipes. |
 | **Lift** | The next lift from the run plan, any plan day, the live logger (supersets, rest timer, double-progression targets, PRs), weekly hard sets per muscle, quick log, plan editor. |
 | **Run** | The next run's brief and outline, Apple Watch custom-workout recipe, a voice interval coach, this week's runs with grades, the race projection, recent runs. |
-| **Stats** | Running volume, easy-run pace, resting HR, HRV, sleep, VO₂ max, steps; lifting totals, this week vs last, a 4-week lift check-in (up / down / stalled), weekly sets and volume, sets per muscle, lift trends, recent sessions, best lifts; body weight / fat / lean mass; a training calendar — 4 weeks to 1 year. Tap a lift for its full history. Every chart has a Table view. |
+| **Stats** | Running volume, easy-run pace, resting HR, HRV, sleep, VO₂ max (typed in from the Health app), steps; lifting totals, this week vs last, a 4-week lift check-in (up / down / stalled), weekly sets and volume, sets per muscle, lift trends, recent sessions, best lifts; body weight / fat / lean mass; a training calendar — 4 weeks to 1 year. Tap a lift for its full history. Every chart has a Table view. |
 | **Log** | One feed of Strava activities and logged lifts; tap a day for everything that happened, and to fix or delete a set. |
 
 Your data lives in the app on the phone (IndexedDB); a CSV backup is there when you want one. Nothing you log is sent anywhere; Strava calls go straight from the phone to Strava.
@@ -48,23 +48,23 @@ After that, the app syncs when you open it (at most every 30 min) and when you t
 
 A home-screen web app can't read HealthKit, so a Shortcut gathers the numbers and copies them as text. Build it once (Settings → Apple Health → *Build the shortcut* shows the same steps):
 
-1. Shortcuts → **+** → name it **Health → Workout**.
-2. Add **Find Health Samples** actions, each sorted by Start Date (oldest first):
+1. iPhone **Settings → Apps → Shortcuts → Advanced** → turn on **Allow Sharing Large Amounts of Data** (older iOS: Settings → Shortcuts → Advanced). Without it iOS refuses to hand over weeks of Health samples.
+2. Shortcuts → **+** → name it **Health → Workout**.
+3. Add a **Find Health Samples** action for each type below. Tap **Type** and use the search box: these are the names Shortcuts uses, which aren't always the Health app's. Change *Start Date is today* to **is in the last** and the number of days. Leave Sort and Limit alone.
 
-   | Type | Filter | Group by |
-   |---|---|---|
-   | Resting Heart Rate | last 45 days | — |
-   | Heart Rate Variability | last 45 days | — |
-   | VO2 Max | last 180 days | — |
-   | Weight | last 180 days | — |
-   | Body Fat Percentage | last 180 days | — |
-   | Lean Body Mass | last 180 days | — |
-   | Steps | last 45 days | Day |
-   | Active Energy | last 45 days | Day |
-   | Sleep Analysis | last 21 days | — |
+   | Type (as Shortcuts lists it) | Start Date is in the last | Group By | Notes |
+   |---|---|---|---|
+   | Resting Heart Rate | 45 days | — | |
+   | Heart Rate Variability | 45 days | — | |
+   | Steps | 45 days | Day | |
+   | Active Calories | 45 days | Day | the Health app calls it Active Energy |
+   | Weight | 180 days | — | skip without a scale |
+   | Body Fat Percentage | 180 days | — | optional |
+   | Lean Body Mass | 180 days | — | optional |
+   | Sleep | 21 days | — | not “Sleep Analysis” |
 
-   Skip any you don't record. Tap each action's output → **Rename** to the type, so the next step reads clearly.
-3. Add one **Text** action containing exactly this, where each `⟨…⟩` is a variable you insert (tap the variable, choose the property). For every date, tap the chip → *Date Format* → **ISO 8601**, time on.
+   **VO₂ max isn't in Shortcuts' list.** Add it by hand instead: Settings → Apple Health → **VO₂ max** (copy the number from the Health app's *Cardio Fitness* page every week or two).
+4. Add one **Text** action containing the lines below. Type the `#` lines yourself. Each `⟨…⟩` is a variable: put the cursor there → **Select Variable** → tap that type's Find action → tap the new chip → choose the property (Start Date, End Date, Value, Unit). On every date chip choose *Date Format* → **ISO 8601** and turn its time on. Renaming each chip to its type (tap it → *Rename*) makes the list easy to check. Leave out the lines for any type you skipped.
 
    ```
    WTH1
@@ -76,10 +76,14 @@ A home-screen web app can't read HealthKit, so a Shortcut gathers the numbers an
    ⟨Heart Rate Variability › Start Date⟩
    #hrv.value
    ⟨Heart Rate Variability › Value⟩
-   #vo2.date
-   ⟨VO2 Max › Start Date⟩
-   #vo2.value
-   ⟨VO2 Max › Value⟩
+   #steps.date
+   ⟨Steps › Start Date⟩
+   #steps.value
+   ⟨Steps › Value⟩
+   #energy.date
+   ⟨Active Calories › Start Date⟩
+   #energy.value
+   ⟨Active Calories › Value⟩
    #weight.date
    ⟨Weight › Start Date⟩
    #weight.value
@@ -94,14 +98,6 @@ A home-screen web app can't read HealthKit, so a Shortcut gathers the numbers an
    ⟨Lean Body Mass › Start Date⟩
    #lean.value
    ⟨Lean Body Mass › Value⟩
-   #steps.date
-   ⟨Steps › Start Date⟩
-   #steps.value
-   ⟨Steps › Value⟩
-   #energy.date
-   ⟨Active Energy › Start Date⟩
-   #energy.value
-   ⟨Active Energy › Value⟩
    #sleep.start
    ⟨Sleep › Start Date⟩
    #sleep.end
@@ -109,10 +105,17 @@ A home-screen web app can't read HealthKit, so a Shortcut gathers the numbers an
    #sleep.value
    ⟨Sleep › Value⟩
    ```
-4. Add **Copy to Clipboard** (input: the Text). Optionally **Show Notification**: “Health copied — open Workout and tap Paste”.
-5. Run it once and allow Health access.
+5. Add **Copy to Clipboard** (input: the Text). Optionally **Show Notification**: “Health copied — open Workout and tap Paste”.
+6. Run it once and turn on every type when Health asks.
 
 Daily use: run the shortcut (a home-screen icon or the Shortcuts widget), open Workout, tap **Paste Health** on Today. iOS asks to allow the paste. Re-importing days you already have just refreshes them. Leave ErgData's own Health logging as it is — the app only reads.
+
+**Checking it worked.** The toast after a paste lists what came in, and Settings → Apple Health warns if resting HR, HRV, sleep, steps or active calories were missing, with any import notes (for example, a type whose dates and values don't line up).
+
+- *iOS says it can't share that many Health items* → step 1.
+- *A type is missing* → add a **Quick Look** right after its Find action and run the shortcut to see what it returns. If it finds nothing, open the Health app → your profile picture → Apps (under Privacy) → Shortcuts and turn that type on; if it finds samples, check that type's lines in the Text action.
+- *Dates came out in another format* → that's fine: the app also reads “Nov 28, 2026 at 6:51 AM”, “11/28/26, 6:51 AM” and “Today at 6:51 AM”. ISO 8601 is just the safest.
+- *Sleep still won't come through* → build it with a loop instead: **Find Health Samples** (Sleep, last 21 days) → **Repeat with Each** → inside, a **Text** `⟨Repeat Item › Start Date⟩|⟨Repeat Item › End Date⟩|⟨Repeat Item › Value⟩` → after **End Repeat**, in the main Text replace the three `#sleep.…` blocks with a line `#sleep` followed by `⟨Repeat Results⟩`. Any metric works the same way as `date|value` lines under `#rhr`, `#hrv` and so on. Sleep values can be stage names (Core, Deep, REM, Awake, In Bed, Asleep) or HealthKit's numbers 0–5.
 
 ## 4. Your data, backups and older history
 

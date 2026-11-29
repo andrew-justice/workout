@@ -221,11 +221,14 @@ main { max-width: 640px; margin: 0 auto; padding: 10px 16px calc(var(--tabbar-h)
 .form .grid2, .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 10px; }
 .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 8px; }
 .card .row.gap .text-input { flex: 1; min-width: 0; }
+.card .row.gap .text-input.narrow { flex: 0 0 104px; }
 details.howto { margin: 6px 0 12px; border: 1px solid var(--line); border-radius: var(--r-sm); padding: 0 12px; background: var(--paper); }
 details.howto summary { min-height: var(--tap); display: flex; align-items: center; font-weight: 750; cursor: pointer; color: var(--accent); }
 details.howto[open] summary { border-bottom: 1px solid var(--line); margin-bottom: 8px; }
 ol.steps { padding-left: 20px; margin: 4px 0 10px; }
 ol.steps li { margin: 0 0 8px; font-size: 14px; }
+ol.steps ul { padding-left: 18px; margin: 6px 0 0; }
+ol.steps ul li { margin: 0 0 4px; }
 pre.code { white-space: pre-wrap; word-break: break-word; font-size: 12px; line-height: 1.5; background: var(--paper-2); border-radius: var(--r-sm); padding: 10px 12px; margin: 8px 0; color: var(--ink); }
 .swatches { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
 .swatch { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 2px; border: 2px solid transparent; border-radius: var(--r); background: transparent; color: var(--ink); }

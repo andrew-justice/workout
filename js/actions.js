@@ -4,9 +4,9 @@
 // Everything is stored in the app; backup.js has the optional CSV backup.
 import { el, toast, emit, today, pickFile, sheet, timeAgo } from "./util.js";
 import * as strava from "./strava.js";
-import { importHealthText } from "./health.js";
+import { importHealthText, METRIC_LABEL } from "./health.js";
 
-export const APP_VERSION = "2.0.0";
+export const APP_VERSION = "2.0.1";
 
 // ── Strava ─────────────────────────────────────────────────────────
 let busy = false;
@@ -43,7 +43,7 @@ async function doHealthImport(text) {
   try {
     const meta = await importHealthText(text);
     emit("data");
-    toast(`Health: ${meta.days} days imported (${meta.metrics.join(", ")})`, 3500);
+    toast(`Health: ${meta.days} days imported (${meta.metrics.map((m) => METRIC_LABEL[m] || m).join(", ")})${meta.notes?.length ? " — details in Settings" : ""}`, meta.notes?.length ? 5000 : 3500);
     if (meta.notes?.length) console.warn("[health]", meta.notes);
     return meta;
   } catch (e) { toast(e.message || "Couldn't read that Health text", 4500); return null; }

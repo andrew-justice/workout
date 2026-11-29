@@ -6,6 +6,7 @@ import * as strava from "../strava.js";
 import { resetPlanCache } from "../plans/run-plan.js";
 import { syncStrava, pasteHealth, importHealthFile, manualHealthSheet, APP_VERSION } from "../actions.js";
 import { exportCsvBackup, restoreFromFiles, describeRestore } from "../backup.js";
+import { healthDays, saveHealthValue, METRIC_LABEL, CORE_METRICS } from "../health.js";
 import { importPlansText } from "./plans.js";
 import { pageHead, section, icon } from "./common.js";
 
@@ -51,7 +52,7 @@ const details = (summary, ...kids) => el("details", { class: "howto" }, el("summ
 export async function render(root) {
   root.appendChild(pageHead("Settings", "Connections, your numbers, and your data."));
   root.appendChild(await stravaSection(root));
-  root.appendChild(await healthSection());
+  root.appendChild(await healthSection(root));
   root.appendChild(trainingSection());
   root.appendChild(strengthSection(root));
   root.appendChild(feelSection());
@@ -119,45 +120,69 @@ async function stravaSection(root) {
 }
 
 // ── Apple Health ───────────────────────────────────────────────────
-async function healthSection() {
+async function healthSection(root) {
   const meta = await kv.get("healthMeta");
+  const vo2s = (await healthDays()).filter((d) => d.vo2 != null).reverse();
+  const label = (m) => METRIC_LABEL[m] || m;
+  const missing = meta ? CORE_METRICS.filter((m) => !meta.metrics.includes(m)) : [];
   const sec = section("Apple Health");
   sec.id = "health";
   sec.appendChild(el("div", { class: "card" },
-    el("p", { class: "small" }, meta ? `Last import ${timeAgo(meta.at)}: ${fmtDay(meta.from)} → ${fmtDay(meta.to)} · ${meta.metrics.join(", ")}.` : "Nothing imported yet."),
-    el("p", { class: "muted small" }, "A home-screen app can't read Health directly, so a Shortcut copies your resting HR, HRV, sleep, VO₂ max, weight and steps as text. Run it, then paste here (or on Today)."),
+    el("p", { class: "small" }, meta ? `Last import ${timeAgo(meta.at)}: ${fmtDay(meta.from)} → ${fmtDay(meta.to)} · ${meta.metrics.map(label).join(", ")}.` : "Nothing imported yet."),
+    missing.length ? el("p", { class: "callout warn" }, `Not in the last paste: ${missing.map(label).join(", ")}. Check that type's Find Health Samples action and its lines in the Text action.`) : null,
+    meta?.notes?.length ? el("p", { class: "muted small" }, `Import notes: ${meta.notes.join(" · ")}`) : null,
+    el("p", { class: "muted small" }, "A home-screen app can't read Health directly, so a Shortcut copies your resting HR, HRV, sleep, steps, active calories and weight as text. Run it, then paste here (or on Today)."),
     el("div", { class: "btn-row" },
       el("button", { class: "btn accent", onclick: () => pasteHealth() }, icon("clipboard"), "Paste from clipboard"),
       el("button", { class: "btn outline", onclick: () => manualHealthSheet() }, "Paste manually"),
       el("button", { class: "btn ghost", onclick: () => importHealthFile() }, "From a .txt file")),
     details("Build the “Health → Workout” shortcut (one time, ~10 min)", shortcutGuide())));
+
+  // Shortcuts' Find Health Samples doesn't offer VO₂ max, so it's typed in.
+  const vDate = el("input", { class: "text-input", type: "date", value: today() });
+  const vIn = el("input", { class: "text-input mono narrow", type: "number", inputmode: "decimal", step: "0.1", placeholder: "46.0", "aria-label": "VO₂ max (ml/kg/min)" });
+  sec.appendChild(el("div", { class: "card", id: "vo2" },
+    el("h4", {}, "VO₂ max"),
+    el("p", { class: "muted small" }, "Shortcuts can't read VO₂ max, so add it here when your watch updates it: in the Health app, search “Cardio Fitness”. Every week or two is plenty — it feeds the VO₂ max trend in Stats."),
+    el("div", { class: "row gap" }, vDate, vIn, el("button", { class: "btn accent", onclick: async () => {
+      const v = parseFloat(String(vIn.value).replace(",", "."));
+      if (!(v >= 15 && v <= 90)) { toast("Enter VO₂ max in ml/kg/min (15–90)"); return; }
+      if (!vDate.value) { toast("Pick a date"); return; }
+      await saveHealthValue(vDate.value, "vo2", Math.round(v * 10) / 10);
+      emit("data"); toast("VO₂ max saved"); repaint(root);
+    } }, "Add")),
+    vo2s.length ? el("div", { class: "list" }, vo2s.slice(0, 5).map((d) => el("div", { class: "list-row" },
+      el("span", { class: "grow" }, `${fmtDay(d.date)} · ${fmtNum(d.vo2, 1)} ml/kg/min`),
+      el("button", { class: "link-btn danger", onclick: async () => { await saveHealthValue(d.date, "vo2", null); emit("data"); repaint(root); } }, "Delete")))) : null));
   return sec;
 }
 
 function shortcutGuide() {
-  const find = (type, extra) => el("li", {}, el("strong", {}, `Find Health Samples`), ` → Type: ${type}. Filter: Start Date is in the last ${extra.days} days. Sort: Start Date, Oldest First.${extra.group ? " Group By: Day." : ""}`);
-  const rows = [["rhr", "Resting Heart Rate"], ["hrv", "Heart Rate Variability"], ["vo2", "VO2 Max"], ["weight", "Weight"], ["bodyfat", "Body Fat Percentage"], ["lean", "Lean Body Mass"], ["steps", "Steps"], ["energy", "Active Energy"]];
-  const textBlock = ["WTH1", ...rows.flatMap(([k, t]) => [`#${k}.date`, `  ⟨${t} › Start Date⟩`, `#${k}.value`, `  ⟨${t} › Value⟩`]),
-    "#weight.unit", "  ⟨Weight › Unit⟩", "#sleep.start", "  ⟨Sleep › Start Date⟩", "#sleep.end", "  ⟨Sleep › End Date⟩", "#sleep.value", "  ⟨Sleep › Value⟩"].join("\n");
+  // [key, name in Shortcuts' Type list, days, group by day, note] — Shortcuts' names, not always the Health app's.
+  const TYPES = [
+    ["rhr", "Resting Heart Rate", 45], ["hrv", "Heart Rate Variability", 45],
+    ["steps", "Steps", 45, true], ["energy", "Active Calories", 45, true, "the Health app calls it Active Energy"],
+    ["weight", "Weight", 180, false, "skip without a scale"], ["bodyfat", "Body Fat Percentage", 180, false, "optional"], ["lean", "Lean Body Mass", 180, false, "optional"],
+  ];
+  const lines = ["WTH1"];
+  for (const [k, t] of TYPES) {
+    lines.push(`#${k}.date`, `⟨${t} › Start Date⟩`, `#${k}.value`, `⟨${t} › Value⟩`);
+    if (k === "weight") lines.push("#weight.unit", "⟨Weight › Unit⟩");
+  }
+  lines.push("#sleep.start", "⟨Sleep › Start Date⟩", "#sleep.end", "⟨Sleep › End Date⟩", "#sleep.value", "⟨Sleep › Value⟩");
   return el("div", { class: "guide" },
     el("ol", { class: "steps" },
+      el("li", {}, "iPhone Settings → Apps → Shortcuts → Advanced → turn on ", el("strong", {}, "Allow Sharing Large Amounts of Data"), ". Without it iOS refuses to hand over weeks of Health samples."),
       el("li", {}, "Shortcuts app → + → name it ", el("strong", {}, "Health → Workout"), "."),
-      find("Resting Heart Rate", { days: 45 }),
-      find("Heart Rate Variability", { days: 45 }),
-      find("VO2 Max", { days: 180 }),
-      find("Weight", { days: 180 }),
-      find("Body Fat Percentage", { days: 180 }),
-      find("Lean Body Mass", { days: 180 }),
-      find("Steps", { days: 45, group: true }),
-      find("Active Energy", { days: 45, group: true }),
-      find("Sleep Analysis", { days: 21 }),
-      el("li", {}, "After each Find action, tap its output chip → ", el("strong", {}, "Rename"), " → the type (“Resting Heart Rate”, “Sleep”…), so the next step is easy to read."),
-      el("li", {}, el("strong", {}, "Text"), " action, typed exactly as below. Each ⟨…⟩ is a variable: tap it in, pick the property (Start Date, End Date, Value, Unit). For every date, tap the chip → Date Format: ", el("strong", {}, "ISO 8601"), " with time on."),
+      el("li", {}, "Add a ", el("strong", {}, "Find Health Samples"), " action for each type below — tap Type and use the search box. Change “Start Date is today” to ", el("strong", {}, "is in the last"), " and the days shown. Leave Sort and Limit as they are.",
+        el("ul", {}, [...TYPES, ["sleep", "Sleep", 21, false, "not “Sleep Analysis”"]].map(([, t, days, group, note]) =>
+          el("li", {}, el("strong", {}, t), ` — last ${days} days${group ? ", Group By: Day" : ""}${note ? ` (${note})` : ""}`)))),
+      el("li", {}, "Add one ", el("strong", {}, "Text"), " action and type the lines below. Each ⟨…⟩ is a variable: put the cursor there → ", el("strong", {}, "Select Variable"), " → tap that type's Find action → tap the new chip → pick the property (Start Date, End Date, Value, Unit). On each date chip choose Date Format → ", el("strong", {}, "ISO 8601"), " and turn its time on. Renaming each chip to its type (tap it → Rename) keeps them apart."),
       el("li", {}, el("strong", {}, "Copy to Clipboard"), " (the Text)."),
       el("li", {}, "Optional: ", el("strong", {}, "Show Notification"), " “Health copied — open Workout and tap Paste”."),
-      el("li", {}, "Run it once and allow Health access when asked. Then open Workout → Today → Paste Health.")),
-    el("pre", { class: "code" }, textBlock),
-    el("p", { class: "muted small" }, "Missing types are fine (no smart scale → skip weight, body fat, lean mass). Run it whenever you open the app; re-importing the same days just refreshes them. ErgData's own Health logging isn't touched."));
+      el("li", {}, "Run it once and turn on every type when Health asks. Then open Workout → Today → Paste Health. This card then lists anything that didn't come through.")),
+    el("pre", { class: "code" }, lines.join("\n")),
+    el("p", { class: "muted small" }, "VO₂ max isn't in Shortcuts' list — use the VO₂ max box below. Leave out any type you don't record, with its lines. Re-importing the same days just refreshes them. ErgData's own Health logging isn't touched."));
 }
 
 // ── Training ───────────────────────────────────────────────────────
@@ -247,7 +272,7 @@ async function dataSection(root) {
   const bw = ((await kv.get("bodyWeights")) || []).slice().sort((a, b) => b.date.localeCompare(a.date));
   const snap = state.snapshot;
   const dateIn = el("input", { class: "text-input", type: "date", value: today() });
-  const wIn = el("input", { class: "text-input mono", type: "number", inputmode: "decimal", step: "0.1", placeholder: "lb" });
+  const wIn = el("input", { class: "text-input mono narrow", type: "number", inputmode: "decimal", step: "0.1", placeholder: "lb" });
   const sec = section("Your data");
   sec.id = "data";
   sec.appendChild(el("div", { class: "card" },
