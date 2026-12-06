@@ -763,7 +763,9 @@ const countSession = () => idb(async (sid) => {
 const trimmed = () => idb(async () => {
   const db = await new Promise((r) => { const q = indexedDB.open("workout-tracker"); q.onsuccess = () => r(q.result); });
   const v = await new Promise((r) => { const q = db.transaction("kv").objectStore("kv").get("activeSession"); q.onsuccess = () => r(q.result); });
-  db.close(); return { ready: v.ready, sets: v.exercises.filter((e) => !e.warm).map((e) => e.sets.length) };
+  db.close();
+  const lifts = v.exercises.filter((e) => !e.warm);
+  return { ready: v.ready, sets: lifts.map((e) => e.sets.length), full: lifts.map((e) => e.alt?.full?.n ?? e.sets.length), trim: lifts.map((e) => e.alt?.trim?.n ?? e.sets.length) };
 });
 const rt0 = await trimmed();
 ok(rt0.ready?.level === "recover" && rt0.sets.every((n) => n <= 2) && /Recovery day: at most 2 sets/.test(await page.locator(".ready-banner").innerText().catch(() => "")),
@@ -772,7 +774,9 @@ await page.getByRole("button", { name: "Use full session" }).click(); await page
 const rt1 = await trimmed();
 await page.getByRole("button", { name: "Trim it again" }).click(); await page.waitForTimeout(300);
 const rt2 = await trimmed();
-ok(Math.max(...rt1.sets) >= 3 && rt2.sets.every((n) => n <= 2), `the logger switches to the full session and back (${rt1.sets.join(",")} → ${rt2.sets.join(",")})`);
+// The plan's own set count changes week to week (down weeks are 2 sets already), so compare against it.
+ok(rt1.sets.join() === rt1.full.join() && rt2.sets.join() === rt2.trim.join() && rt1.full.every((n, i) => n >= rt1.trim[i]),
+  `the logger switches to the full session and back (${rt1.sets.join(",")} → ${rt2.sets.join(",")}; this week's plan: ${rt1.full.join(",")})`);
 const firstCheck = () => page.locator(".ex.open .check-btn").first();
 await page.locator(".ex.open .set-row").first().locator("input").first().fill("8");
 await page.locator(".ex.open .set-row").first().locator("input").first().dispatchEvent("change");
@@ -793,6 +797,36 @@ await page.locator(".ex.open .check-btn").first().click(); await page.waitForTim
 ok(await page.locator("#rest-bar").isVisible(), "rest timer starts after the superset pair");
 await shot("04-session");
 await page.locator("#rest-skip").click();
+// 2.5.1: with the keyboard up, the bottom bars step aside; logging the set puts the keyboard away (iOS keeps
+// focus in the field when a button is tapped, so the click here doesn't move focus) without moving the page.
+{
+  const exName = (await page.locator(".ex.open .ex-name").first().innerText()).replace(/^[A-D][1-3]\s*/, "").trim();
+  const repsIn = page.locator(".ex.open .set-row:not(.done) input").first();
+  await repsIn.fill("8"); await repsIn.dispatchEvent("change");
+  await page.evaluate(() => window.scrollTo(0, 260));
+  await repsIn.focus(); await page.waitForTimeout(250);
+  const up = await page.evaluate(() => ({ typing: document.body.classList.contains("typing"), tab: getComputedStyle(document.querySelector(".tabbar")).visibility, y: window.scrollY }));
+  ok(up.typing && up.tab === "hidden", "a field with the keyboard up sends the tab bar and rest timer aside");
+  await page.evaluate(() => document.querySelector(".ex.open .set-row:not(.done) .check-btn").click()); await page.waitForTimeout(700);
+  const down = await page.evaluate(() => ({ input: document.activeElement?.tagName === "INPUT", typing: document.body.classList.contains("typing"), tab: getComputedStyle(document.querySelector(".tabbar")).visibility, y: window.scrollY }));
+  ok(!down.input && !down.typing && down.tab === "visible" && Math.abs(down.y - up.y) <= 2,
+    `logging the set puts the keyboard away and the bars back, and the page stays put (scroll ${up.y} → ${down.y})`);
+  // Undo that set so the session's count stays as it was.
+  if (!(await page.locator(".ex.open .ex-name", { hasText: exName }).count())) await page.locator(".ex-head", { hasText: exName }).click();
+  await page.waitForTimeout(200);
+  await page.locator(".ex.open", { hasText: exName }).locator(".set-row.done .check-btn").last().click(); await page.waitForTimeout(400);
+  await page.locator("#rest-skip").click({ timeout: 1500 }).catch(() => {});
+  // A viewport iOS left short gets re-measured in place: same scroll, tab bar back at the bottom.
+  await page.evaluate(() => window.scrollTo(0, 400));
+  await page.setViewportSize({ width: 390, height: 600 }); await page.waitForTimeout(300);
+  const hv = await page.evaluate(async () => {
+    const v = await import(new URL("js/viewport.js", location.href).href);
+    const y0 = window.scrollY, did = v.heal({ always: true }), tb = document.querySelector(".tabbar").getBoundingClientRect();
+    return { did, y0, y1: window.scrollY, display: document.body.style.display, bottom: Math.round(tb.bottom), h: window.innerHeight };
+  });
+  await page.setViewportSize({ width: 390, height: 844 }); await page.waitForTimeout(300);
+  ok(hv.did && hv.y1 === hv.y0 && hv.display === "" && hv.bottom === hv.h, `a short viewport is re-measured in place (scroll kept at ${hv.y1}, tab bar at the bottom)`);
+}
 await page.getByRole("button", { name: "Finish workout" }).click();
 await page.waitForTimeout(400);
 ok(/Workout saved/i.test(await page.locator(".sheet").innerText()), "finish shows the summary");

@@ -280,8 +280,18 @@ async function toggleDone(ex, st, si, root) {
   emit("data");
   repaint(root);
 }
-function rerender(card, ex, idx, root) { card.replaceWith(exerciseCard(ex, idx, root)); }
-function repaint(root) { const y = window.scrollY; clear(root); render(root).then(() => window.scrollTo(0, y)); }
+/** Let a field in `el` give up the keyboard before it's redrawn: iOS mis-places the bottom bars when a focused input just vanishes. */
+const release = (el) => { if (el.contains(document.activeElement)) document.activeElement.blur(); };
+function rerender(card, ex, idx, root) { release(card); card.replaceWith(exerciseCard(ex, idx, root)); }
+/** Redraw in place, holding the page's height meanwhile so the scroll position never has to move. */
+async function repaint(root) {
+  release(root);
+  const y = window.scrollY;
+  root.style.minHeight = `${root.offsetHeight}px`;
+  clear(root);
+  try { await render(root); } finally { root.style.minHeight = ""; }
+  window.scrollTo(0, y);
+}
 
 function addExerciseSheet(root) {
   const name = el("input", { class: "text-input", placeholder: "Exercise name" });

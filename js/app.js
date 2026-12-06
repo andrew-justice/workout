@@ -26,6 +26,7 @@ import * as review from "./views/review.js";
 import * as lab from "./views/lab.js";
 import { loadMoves } from "./plans/adapt.js";
 import { refreshDerived } from "./derive.js";
+import { watchViewport, heal } from "./viewport.js";
 
 // route → [view, tab, title, live (re-render on data changes)]
 const ROUTES = [
@@ -79,6 +80,7 @@ async function route({ keepScroll = false } = {}) {
     clear(main).appendChild(next);
     window.scrollTo(0, y);
     watchHeading(next);
+    heal(); // tapping a tab also puts back a tab bar iOS left mid-screen
   });
   return rendering;
 }
@@ -164,6 +166,7 @@ async function boot() {
   fillIcons();
   wireRestBar();
   wireTopbar();
+  watchViewport();
   document.addEventListener("pointerdown", unlock, { once: true, capture: true });
   window.addEventListener("hashchange", () => route());
   on("data", refresh);
