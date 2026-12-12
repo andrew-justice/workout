@@ -1,11 +1,13 @@
 // analytics.js — every number the app shows is computed here, from local data only.
 import { addDays, weekStart, weekday, localDate, daysBetween, median, mean, sd, sum, mi, ft, round, groupBy, paceFromSpeed, pace, fmtDur, M_PER_MI } from "./util.js";
-import { canon, classify, isWarmup, GROUPS } from "./library.js";
+import { canon, classify, isWarmup, isTimed, GROUPS, focusGroups } from "./library.js";
 import { RUN_SPORTS } from "./strava.js";
 import { parseRepRange } from "./plans/lift-plans.js";
 import { nextUp, nextDown, snap, EQUIP_LABEL } from "./equipment.js";
 
 // ════════════════════════════ strength ════════════════════════════
+/** Weight × reps; holds and carries log seconds, so they add no volume. */
+export const setVolume = (s, name = s.exercise) => (isTimed(name) ? 0 : (+s.weight || 0) * (+s.reps || 0));
 export function e1rm(weight, reps) {
   const w = +weight, r = +reps;
   if (!w || !r || r < 1 || r > 12) return 0;
@@ -18,7 +20,7 @@ export function liftSessions(sets) {
   const g = groupBy(workingSets(sets), (s) => `${s.date}|${s.workoutName || ""}`);
   return [...g.entries()].map(([k, arr]) => {
     const [date, name] = k.split("|");
-    return { date, name: name || "Session", sets: arr, volume: sum(arr.map((s) => (+s.weight || 0) * (+s.reps || 0))),
+    return { date, name: name || "Session", sets: arr, volume: sum(arr.map((s) => setVolume(s))),
       exercises: [...new Set(arr.map((s) => s.exercise))] };
   }).sort((a, b) => b.date.localeCompare(a.date));
 }
@@ -58,7 +60,7 @@ export function exerciseHistory(sets, name) {
   return [...byDate.entries()].map(([date, arr]) => {
     arr.sort((a, b) => (a.setNum || 0) - (b.setNum || 0));
     const top = arr.reduce((best, s) => (e1rm(s.weight, s.reps) > e1rm(best.weight, best.reps) ? s : best), arr[0]);
-    return { date, sets: arr, top, e1rm: Math.max(...arr.map((s) => e1rm(s.weight, s.reps))), volume: sum(arr.map((s) => (+s.weight || 0) * (+s.reps || 0))) };
+    return { date, sets: arr, top, e1rm: Math.max(...arr.map((s) => e1rm(s.weight, s.reps))), volume: sum(arr.map((s) => setVolume(s))) };
   }).sort((a, b) => a.date.localeCompare(b.date));
 }
 
@@ -133,6 +135,11 @@ export function nextTarget(item, history, inc = 5, { equip = null, deload = fals
   if (ready === "easy" && w > 0) {
     const hw = anyLow && hardest != null && hardest >= 9.5 ? down(w) : w;
     return { text: `Go-easy day: ${hw} × ${rangeTxt}. Match last time (${repsTxt}) with 2 reps in reserve; add weight next session`, weight: hw, ready: true };
+  }
+  if (!w) { // body weight: harder by tempo and range, not load
+    if (allTop && (hardest == null || hardest <= 9.5)) return { text: `Top of the range (${repsTxt}). Make it harder: lower over 3 seconds and pause a second at the hardest point`, weight: last.top.weight, up: true };
+    if (anyLow && hardest != null && hardest >= 9.5) return { text: `Below ${range.lo} at RPE ${hardest} (${repsTxt}). Use an easier version (bend the knees, shorter range) and own ${rangeTxt}`, weight: last.top.weight };
+    return { text: `Beat ${repsTxt}: add a rep where you can`, weight: last.top.weight };
   }
   if (allTop && (hardest == null || hardest <= 9.5)) {
     const nw = w ? up(w) : w;
@@ -328,7 +335,7 @@ export function analyzeRun(act, st, planned, settings) {
       }
     }
     const km = act.distance / 1000, target = settings.raceKm || 12;
-    if (km >= 4.8 && km <= 10.6 && act.moving > 0 && Math.abs(km - target) > 1) {
+    if (settings.program !== "lift" && km >= 4.8 && km <= 10.6 && act.moving > 0 && Math.abs(km - target) > 1) {
       const std = km < 7 ? 5 : 10;
       const eff = (act.bestEfforts || []).find((b) => b.name.toLowerCase() === `${std}k`);
       const t = eff ? eff.time : act.moving * (std / km);
@@ -488,15 +495,16 @@ export function coachNotes({ acts, sets, days, date, settings, weeklyRows, plann
   // Strength: days since last lift, weekly sets per focus muscle
   const ws = workingSets(sets);
   const lastLift = ws.map((s) => s.date).sort().at(-1);
-  if (!lastLift) notes.push({ kind: "info", tag: "Lift", text: "No lifts logged yet. Lift A is the first session — about 40 minutes." });
+  const liftMode = settings.program === "lift";
+  if (!lastLift) notes.push({ kind: "info", tag: "Lift", text: liftMode ? "No lifts logged yet. The plan's first day is the place to start — about 30 minutes." : "No lifts logged yet. Lift A is the first session — about 40 minutes." });
   else {
     const gap = daysBetween(lastLift, date);
     if (gap >= 8) notes.push({ kind: "warn", tag: "Lift", text: `${gap} days since your last lift. Muscle needs the signal twice a week — next free evening, do the next session in the plan.` });
   }
   const wkSets = muscleSets(sets, weekStart(date), date);
   const lo = settings.muscleTargetLo;
-  if (weekday(date) >= 3 && weekday(date) <= 5 && lastLift) {
-    const short = ["chest", "back", "delts", "biceps", "triceps"].filter((g) => wkSets[g] < lo * 0.6);
+  if (!liftMode && weekday(date) >= 3 && weekday(date) <= 5 && lastLift) {
+    const short = focusGroups(settings).filter((g) => wkSets[g] < lo * 0.6);
     if (short.length) notes.push({ kind: "info", tag: "Volume", text: `Under ${Math.round(lo * 0.6)} sets this week: ${short.map((g) => ({ delts: "shoulders" })[g] || g).join(", ")}. Upper C (20 min) fills it.` });
   }
   // PRs in the last 7 days
@@ -508,7 +516,7 @@ export function coachNotes({ acts, sets, days, date, settings, weeklyRows, plann
 export { fmtDur, paceFromSpeed };
 
 // ════════════════════════════ lifting dashboard (formerly the workbook + Python report) ════════════════════════════
-const vol = (s) => (+s.weight || 0) * (+s.reps || 0);
+const vol = (s) => setVolume(s);
 
 /** Lifting totals in [from, to]: sessions (days lifted), working sets, reps, volume (lb). */
 export function liftTotals(sets, from, to) {

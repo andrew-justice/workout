@@ -7,7 +7,7 @@ import * as strava from "./strava.js";
 import { importHealthText, METRIC_LABEL } from "./health.js";
 import { refreshDerived } from "./derive.js";
 
-export const APP_VERSION = "2.5.1";
+export const APP_VERSION = "2.6.0";
 
 // ── Strava ─────────────────────────────────────────────────────────
 let busy = false;

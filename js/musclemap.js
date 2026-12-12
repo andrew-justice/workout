@@ -19,8 +19,8 @@ const FRONT = [
   ["chest", "rect", { x: 47, y: 40, width: 17, height: 22, rx: 7 }], ["chest", "rect", { x: 66, y: 40, width: 17, height: 22, rx: 7 }],
   ["delts", "ellipse", { cx: 42, cy: 47, rx: 10, ry: 9 }], ["delts", "ellipse", { cx: 88, cy: 47, rx: 10, ry: 9 }],
   ["biceps", "ellipse", { cx: 36, cy: 73, rx: 6.5, ry: 13.5 }], ["biceps", "ellipse", { cx: 94, cy: 73, rx: 6.5, ry: 13.5 }],
-  ["legs", "ellipse", { cx: 57, cy: 146, rx: 10, ry: 25 }], ["legs", "ellipse", { cx: 73, cy: 146, rx: 10, ry: 25 }],
-  ["legs", "ellipse", { cx: 57, cy: 203, rx: 7, ry: 21 }], ["legs", "ellipse", { cx: 73, cy: 203, rx: 7, ry: 21 }],
+  ["quads", "ellipse", { cx: 57, cy: 146, rx: 10, ry: 25 }], ["quads", "ellipse", { cx: 73, cy: 146, rx: 10, ry: 25 }],
+  ["calves", "ellipse", { cx: 57, cy: 203, rx: 7, ry: 21 }], ["calves", "ellipse", { cx: 73, cy: 203, rx: 7, ry: 21 }],
 ];
 const BACK = [
   ...LIMBS,
@@ -29,9 +29,9 @@ const BACK = [
   ["back", "path", { d: "M52 37 L78 37 L72 55 L58 55 Z" }],
   ["delts", "ellipse", { cx: 42, cy: 47, rx: 10, ry: 9 }], ["delts", "ellipse", { cx: 88, cy: 47, rx: 10, ry: 9 }],
   ["triceps", "ellipse", { cx: 36, cy: 73, rx: 6.5, ry: 13.5 }], ["triceps", "ellipse", { cx: 94, cy: 73, rx: 6.5, ry: 13.5 }],
-  ["legs", "ellipse", { cx: 57, cy: 116, rx: 10, ry: 9 }], ["legs", "ellipse", { cx: 73, cy: 116, rx: 10, ry: 9 }],
-  ["legs", "ellipse", { cx: 57, cy: 148, rx: 9.5, ry: 22 }], ["legs", "ellipse", { cx: 73, cy: 148, rx: 9.5, ry: 22 }],
-  ["legs", "ellipse", { cx: 57, cy: 203, rx: 7.5, ry: 20 }], ["legs", "ellipse", { cx: 73, cy: 203, rx: 7.5, ry: 20 }],
+  ["glutes", "ellipse", { cx: 57, cy: 116, rx: 10, ry: 9 }], ["glutes", "ellipse", { cx: 73, cy: 116, rx: 10, ry: 9 }],
+  ["hams", "ellipse", { cx: 57, cy: 148, rx: 9.5, ry: 22 }], ["hams", "ellipse", { cx: 73, cy: 148, rx: 9.5, ry: 22 }],
+  ["calves", "ellipse", { cx: 57, cy: 203, rx: 7.5, ry: 20 }], ["calves", "ellipse", { cx: 73, cy: 203, rx: 7.5, ry: 20 }],
 ];
 
 function shift(attrs, dx) {
@@ -46,7 +46,7 @@ function shift(attrs, dx) {
 export function muscleMap({ sets, lo, hi, unit = "sets" }) {
   const level = (v) => (!(v > 0) ? 0 : v < lo ? 1 : v <= hi ? 2 : 3);
   const fmt = (v) => fmtNum(v || 0, (v || 0) % 1 ? 1 : 0);
-  const groups = ["delts", "chest", "back", "biceps", "triceps", "core", "legs"];
+  const groups = ["delts", "chest", "back", "biceps", "triceps", "core", "glutes", "quads", "hams", "calves"];
   const root = svg("svg", { viewBox: "0 0 260 252", class: "muscle-map", role: "img",
     "aria-label": `Hard ${unit} per muscle: ${groups.map((g) => `${GROUP_LABEL[g]} ${fmt(sets[g])}`).join(", ")}` });
   const figure = (shapes, dx, label) => {

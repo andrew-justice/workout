@@ -45,6 +45,7 @@ const cap1 = (t) => t.replace(/^./, (c) => c.toUpperCase());
  * Race weeks, the taper, and weeks already changed or set aside are left alone.
  */
 export function suggestAdjustments(data, mon, d = localDate(), settings = state.settings) {
+  if (settings.program === "lift") return []; // no run plan to bend
   const nmon = addDays(mon, 7), sun = addDays(mon, 6), end = sun < d ? sun : d;
   if (nmon < weekStart(d) || mon > d) return [];
   const w = weekFor(mon), nw = weekFor(nmon), ph = phaseFor(nmon)?.key;

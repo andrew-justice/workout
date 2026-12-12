@@ -1,9 +1,9 @@
 // app.js — boot, router, top bar, service worker.
 import { $, el, clear, toast, on, emit, debounce, sheet, uid } from "./util.js";
-import { openDB, kv, repairUtcDates } from "./db.js";
+import { openDB, kv, repairUtcDates, counts } from "./db.js";
 import { state, loadSettings, applyTheme } from "./store.js";
-import { handleRedirect } from "./strava.js";
-import { BUILT_IN_PLANS } from "./plans/lift-plans.js";
+import { handleRedirect, getCfg as stravaCfg } from "./strava.js";
+import { BUILT_IN_PLANS, HYPERTROPHY_PLAN_NAME } from "./plans/lift-plans.js";
 import { isWarmup } from "./library.js";
 import { wireRestBar } from "./rest.js";
 import { unlock } from "./audio.js";
@@ -104,16 +104,35 @@ const refresh = debounce(function again() {
   route({ keepScroll: true });
 }, 250);
 
-/** First run of v2: keep every plan the phone already had, add the new upper-body plan. */
+/**
+ * Each built-in plan arrives once: kept alongside every plan the phone already had, and never brought
+ * back after it's been deleted or renamed. ("seed.upperHyp.v1" is how 2.0–2.5 recorded the first one.)
+ */
 async function seedPlans() {
-  if (await kv.get("seed.upperHyp.v1")) return;
+  const seeded = new Set((await kv.get("seed.plans")) || []);
+  if (await kv.get("seed.upperHyp.v1")) seeded.add(HYPERTROPHY_PLAN_NAME);
+  const fresh = Object.keys(BUILT_IN_PLANS).filter((n) => !seeded.has(n));
+  if (!fresh.length) return;
   let pe = state.planEdits;
   if (!pe || typeof pe !== "object") pe = state.snapshot?.plans ? structuredClone(state.snapshot.plans) : {};
-  let added = 0;
-  for (const [name, days] of Object.entries(BUILT_IN_PLANS)) if (!(name in pe)) { pe[name] = structuredClone(days); added++; }
+  for (const name of fresh) if (!(name in pe)) pe[name] = structuredClone(BUILT_IN_PLANS[name]);
   state.planEdits = pe;
   await kv.set("planEdits", pe);
-  await kv.set("seed.upperHyp.v1", { at: Date.now(), added });
+  await kv.set("seed.plans", [...seeded, ...fresh]);
+}
+
+/** 2.6: a phone that already has anything on it keeps following the run plan; a brand-new one asks on Today. */
+async function markSetup() {
+  if (await kv.get("setup")) return;
+  const had = (await kv.get("seed.upperHyp.v1")) || state.snapshot || state.activeSession;
+  const n = had ? null : await counts();
+  if (had || n.sets || n.activities || n.health) await kv.set("setup", { program: state.settings.program, at: Date.now(), auto: true });
+}
+
+/** A lifting-only phone with no Strava has no runs to show: drop the Run tab (2.6). */
+async function syncTabs() {
+  const hide = state.settings.program === "lift" && !(await stravaCfg().catch(() => ({})))?.refreshToken;
+  document.body.classList.toggle("no-run-tab", hide);
 }
 
 function fillIcons() {
@@ -161,6 +180,7 @@ async function boot() {
     }
     await kv.set("activeSession", state.activeSession);
   }
+  await markSetup();
   await seedPlans();
   await loadMoves();
   fillIcons();
@@ -170,6 +190,8 @@ async function boot() {
   document.addEventListener("pointerdown", unlock, { once: true, capture: true });
   window.addEventListener("hashchange", () => route());
   on("data", refresh);
+  on("data", syncTabs);
+  await syncTabs();
 
   const redirect = await handleRedirect().catch((e) => ({ error: e.message }));
   await route();

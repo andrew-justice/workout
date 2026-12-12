@@ -164,6 +164,8 @@ body.scrolled .topbar-title, body.no-head .topbar-title { opacity: 1; transform:
 .tabbar a { display: flex; flex-direction: column; align-items: center; gap: 3px; min-height: 48px; justify-content: center;
   color: var(--muted); font-size: 10.5px; font-weight: 600; letter-spacing: .01em; border-radius: 10px; }
 .tabbar a .ico { width: 25px; height: 25px; }
+body.no-run-tab .tabbar { grid-template-columns: repeat(4, 1fr); }
+body.no-run-tab .tabbar a[data-tab="run"] { display: none; }
 .tabbar a.active { color: var(--accent); }
 
 main { max-width: 640px; margin: 0 auto; padding: 0 16px calc(var(--tabbar-h) + var(--bottom) + 84px); outline: none; }
@@ -293,6 +295,15 @@ main { max-width: 640px; margin: 0 auto; padding: 0 16px calc(var(--tabbar-h) + 
 .kind-ico { color: var(--cat, var(--accent)); }
 .resume-card { display: flex; align-items: center; justify-content: space-between; gap: 12px;
   background: color-mix(in srgb, var(--accent) 9%, var(--card)); color: var(--ink); }
+/* first-run program chooser and lift-day picker (2.6) */
+.setup-card .stack { gap: 8px; }
+.setup-card .setup-opt { margin: 0; background: var(--fill); box-shadow: none; align-items: flex-start; }
+.setup-card .setup-opt strong { display: block; margin-bottom: 2px; }
+.setup-card .setup-opt .kind-ico { flex: none; width: 34px; height: 34px; padding: 7px; border-radius: 10px; color: var(--cat);
+  background: color-mix(in srgb, var(--cat) 14%, var(--card)); }
+.setup-card .setup-opt > .ico:last-child { align-self: center; }
+.day-chips { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; overflow: visible; }
+.day-chips .chip { justify-content: center; padding: 0; font-size: 13px; }
 
 /* ── forms ──────────────────────────────────────────────────────── */
 .text-input, .select, .notes-input, .title-input, .day-name { width: 100%; min-height: var(--tap); padding: 9px 12px; border-radius: 10px; border: 0;
