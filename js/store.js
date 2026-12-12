@@ -28,6 +28,10 @@ export const DEFAULT_SETTINGS = {
   hillPenaltySec: 60, // Doomsday Hill: what a hilly 12K costs vs a flat one
   voice: "on",
   beeps: "on",
+  // program: "run" = the Bloomsday run plan with its lift days; "lift" = a lift plan on chosen weekdays, no run plan
+  program: "run",
+  programStart: "",       // lifting only: the day the program started (week 1 is that week)
+  liftDays: [0, 1, 3, 4], // lifting only: Mon, Tue, Thu, Fri (Mon = 0)
   // strength
   liftPlan: "Upper Hypertrophy (Run Block)",
   liftDayA: "Upper A · Press & Row",

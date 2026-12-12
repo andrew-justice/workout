@@ -61,7 +61,7 @@ function dayCard(root, plan, dayName, items) {
       // Lift A / B / extra point at days by name: follow the rename.
       if (state.settings.liftPlan === current) {
         const patch = {};
-        for (const k of ["liftDayA", "liftDayB", "liftDayC"]) if (state.settings[k] === dayName) patch[k] = nn;
+        for (const k of ["liftDayA", "liftDayB", "liftDayC", "liftDayD"]) if (state.settings[k] === dayName) patch[k] = nn;
         if (Object.keys(patch).length) saveSettings(patch);
       }
       save(); repaint(root);

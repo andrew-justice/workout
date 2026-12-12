@@ -152,6 +152,8 @@ const eve = dbState.sets.filter((s) => s.loggedAt === new Date(2026, 10, 23, 20,
 ok(eve.length >= 1 && eve.every((s) => s.date === "2026-11-23"), "unsynced evening sets re-dated from the UTC day (11/24) to the local day (11/23)");
 ok(dbState.sets.find((s) => s.synced === 1 && !s.fromSnapshot)?.date === "2026-11-19", "already-exported sets keep their workbook date");
 ok(dbState.planEdits["Runners Upper"] && dbState.planEdits["Upper Hypertrophy (Run Block)"] && dbState.planEdits["Old PPL"] === null, "existing plans kept, deleted plan stays deleted, new hypertrophy plan added");
+ok(dbState.planEdits["Lower Body & Core"] && Object.keys(dbState.planEdits["Lower Body & Core"]).length === 4, "the lower body & core plan arrives too (4 days)");
+ok((await page.locator(".setup-card").count()) === 0, "a phone with history skips the first-run program chooser");
 ok(dbState.active?.id && dbState.active.exercises?.every((e) => "warm" in e), "v1 in-progress session normalized");
 ok(dbState.strava?.refreshToken === "ref-1" && dbState.strava?.athlete?.firstname === "Test", "Strava OAuth code exchanged at boot");
 ok(!/code=/.test(dbState.url), "OAuth code removed from the address bar");
@@ -477,7 +479,16 @@ if (await mvBtn.count()) {
   });
   ok(mv && mv.to > mv.from && mv.to >= nyDate(3), `“${label}” moves the run to a dry day that week (${mv?.from} → ${mv?.to})`);
   if (mv) await page.evaluate(async (id) => (await import(new URL("js/plans/adapt.js", location.href).href)).moveSession(id, null), mv.id);
-} else ok(false, "a weather card offers a drier day to move to");
+} else {
+  // The mock's rain covers today through day +2, so late in the week no dry, free day is left before Sunday.
+  const anyAlt = await page.evaluate(async () => {
+    const w = await import(new URL("js/weather.js", location.href).href);
+    const dt = await import(new URL("js/data.js", location.href).href);
+    const { kv } = await import(new URL("js/db.js", location.href).href);
+    return w.weatherFlags(await dt.loadAll(), await w.cachedForecast(), { keep: (await kv.get("weatherKeep")) || {} }).some((f) => f.alt);
+  });
+  ok(!anyAlt, "no drier day is left in the flagged runs' week, and no weather card offers one");
+}
 await go("#log"); await go("#today");   // redraw: the move above was undone behind the page's back
 const wxBefore = await page.locator(".card.weather").count();
 await page.locator(".card.weather").first().getByRole("button", { name: "Keep it" }).click(); await page.waitForTimeout(700);
@@ -1084,6 +1095,141 @@ console.log("\n9. Offline");
   const erg = await p3.goto(`${BASE}erg-race/`).then((r) => r?.status() ?? 0).catch(() => -1);
   ok(erg !== 200, "the sibling Erg Race app is left to its own worker");
   await ctx3.close();
+}
+
+// ── 10. lifting only: a second phone set up for the lower body & core plan ──
+console.log("\n10. Lifting only (a new phone)");
+{
+  const ctx4 = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: SHOTS ? 2 : 1, timezoneId: "America/New_York",
+    hasTouch: true, isMobile: true, serviceWorkers: "block" });
+  await ctx4.route(/fonts\.(googleapis|gstatic)\.com/, (r) => r.fulfill({ status: 200, contentType: "text/css", body: "" }));
+  const p4 = await ctx4.newPage();
+  p4.on("pageerror", (e) => errors.push(`pageerror (lift only): ${e.message}`));
+  p4.on("console", (m) => { if (m.type() === "error" && !/ERR_FAILED|favicon/.test(m.text())) errors.push(`console (lift only): ${m.text()}`); });
+  const go4 = async (h) => { await p4.evaluate((x) => { location.hash = x; }, h); await p4.waitForTimeout(600); };
+  const t4 = () => p4.locator("#app").innerText();
+  const shot4 = async (name) => { if (SHOTS) await p4.screenshot({ path: join(OUT, `${name}.png`), fullPage: true }); };
+  const fits4 = () => p4.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
+  await p4.goto(`${BASE}#today`); await p4.waitForTimeout(1200);
+  ok((await p4.locator(".setup-card").count()) === 1 && /Lower body & core/.test(await t4()) && /Bloomsday run plan/.test(await t4()), "a brand-new phone asks which program Today follows");
+  ok(await fits4(), "the setup card fits the phone width");
+  await shot4("15-lift-only-setup");
+  await p4.locator(".setup-opt", { hasText: "Lower body & core" }).click(); await p4.waitForTimeout(300);
+  const on4 = await p4.locator(".sheet .day-chips .chip.on").allInnerTexts();
+  ok(on4.join(",") === "Mon,Tue,Thu,Fri", `the lift days default to ${on4.join(", ")}`);
+  if (SHOTS) await p4.locator(".sheet").screenshot({ path: join(OUT, "15-lift-only-setup-days.png") });
+  await p4.getByRole("button", { name: "Start the plan" }).click(); await p4.waitForTimeout(900);
+  const st4 = await p4.evaluate(async () => {
+    const { state } = await import(new URL("js/store.js", location.href).href);
+    const { kv } = await import(new URL("js/db.js", location.href).href);
+    const rp = await import(new URL("js/plans/run-plan.js", location.href).href);
+    const u = await import(new URL("js/util.js", location.href).href);
+    const s = state.settings, days = [];
+    for (let i = 0; i < 42; i++) { const d = u.addDays(u.today(), i); for (const x of rp.sessionsFor(d)) days.push({ d, dow: u.weekday(d), kind: x.kind, lift: x.lift, sets: x.sets, week: x.week, title: x.title, detail: x.detail, down: x.down }); }
+    return { program: s.program, plan: s.liftPlan, liftDays: s.liftDays, start: s.programStart, setup: await kv.get("setup"), days, expectStart: rp.suggestedStart([0, 1, 3, 4]),
+      plans: Object.keys(state.planEdits || {}) };
+  });
+  ok(st4.program === "lift" && st4.plan === "Lower Body & Core" && st4.liftDays.join() === "0,1,3,4" && st4.start === st4.expectStart && st4.setup?.program === "lift",
+    `settings: lifting only, ${st4.plan}, Mon/Tue/Thu/Fri, starting ${st4.start}`);
+  ok(st4.plans.includes("Lower Body & Core") && st4.plans.includes("Upper Hypertrophy (Run Block)"), "a new phone gets both built-in plans");
+  const lifts4 = st4.days.filter((x) => x.kind === "lift");
+  ok(st4.days.length > 0 && st4.days.every((x) => x.kind === "lift" && [0, 1, 3, 4].includes(x.dow) && x.d >= st4.start), `only lifts, only on the lift days, none before the start (${lifts4.length} in the next 6 weeks)`);
+  ok(lifts4.slice(0, 8).map((x) => x.lift).join("") === "ABCDABCD", `the plan's days run in order (${lifts4.slice(0, 8).map((x) => x.lift).join("")})`);
+  const wk4 = (n) => lifts4.filter((x) => x.week === n);
+  ok(wk4(1).length && wk4(1).every((x) => x.sets === 2) && wk4(2).length && wk4(2).every((x) => x.sets === 3) && wk4(5).length && wk4(5).every((x) => x.sets === 2 && x.down),
+    `week 1 is two sets, week 2 three, week 5 a two-set down week (${[1, 2, 3, 4, 5].map((n) => wk4(n)[0]?.sets ?? "-").join(" ")})`);
+  ok(/^Lower A · 2 sets$/.test(lifts4[0].title) && /waist and hips/i.test(lifts4[0].detail) && /waist and hips/i.test(wk4(5)[0].detail), `the first session is “${lifts4[0].title}”, with a tape-measure day to start and in the down week`);
+
+  await go4("#today");
+  const td4 = await t4();
+  ok((await p4.locator(".setup-card").count()) === 0 && /Lower Body & Core/.test(td4) && !/Bloomsday|husky|Doomsday/i.test(td4), "Today follows the lift plan: no setup card, no run plan, no race");
+  ok(await fits4(), "Today (lifting only) fits the phone width");
+  ok(!(await p4.locator('.tabbar a[data-tab="run"]').isVisible()) && (await p4.locator(".tabbar a:visible").count()) === 4 && !/Strava/.test(await p4.locator(".pipes").innerText()),
+    "no Strava on this phone: no Run tab, no Connect Strava nag; Apple Health stays");
+  await shot4("15-lift-only-today-lift");
+
+  await go4("#lift");
+  const lf4 = await t4();
+  ok(/Glutes, legs and core/.test(lf4) && /Lower A · Glutes & Hamstrings/.test(lf4) && /Barbell Hip Thrust/.test(lf4) && !/Lower A · Lower A/.test(lf4), "Lift: the plan's own description, and Lower A up next");
+  ok(/Glutes/.test(lf4) && /Quads/.test(lf4) && /Hamstrings/.test(lf4) && /Core/.test(lf4) && !/Biceps/.test(lf4), "this week's sets track glutes, quads, hamstrings and core");
+  ok(await fits4(), "Lift (lifting only) fits the phone width");
+  await shot4("15-lift-only-lift");
+  await p4.locator(".up-next").getByRole("button", { name: "Start" }).click();
+  await p4.waitForFunction(() => location.hash === "#lift/session"); await p4.waitForTimeout(500);
+  const ss4 = await p4.evaluate(async () => (await import(new URL("js/store.js", location.href).href)).state.activeSession);
+  const ht4 = ss4.exercises.find((e) => e.exercise === "Barbell Hip Thrust"), dbg4 = ss4.exercises.find((e) => e.exercise === "Dead Bug");
+  ok(ss4.dayName === "Lower A · Glutes & Hamstrings" && ss4.exercises[0].warm && ht4?.sets.length === 2 && ht4.sets[0].weight === "45" && dbg4?.sets[0].weight === "",
+    `the session: ${ss4.exercises.length} exercises, hip thrust ${ht4?.sets.length} × ${ht4?.sets[0].weight}, dead bug at body weight`);
+  await shot4("15-lift-only-session");
+  await p4.locator(".ex", { hasText: "Side Plank" }).first().locator(".ex-head").click(); await p4.waitForTimeout(250);
+  ok(/A1/.test(await t4()) && /A2/.test(await t4()) && /secs/i.test(await p4.locator(".ex", { hasText: "Side Plank" }).first().innerText()), "supersets are tagged and the side plank logs seconds");
+  const logAll4 = async (name) => {
+    for (let k = 0; k < 4; k++) {
+      const card = p4.locator(".ex").filter({ has: p4.locator(".ex-name", { hasText: name }) }).first(); // not a card whose note mentions it
+      if (!(await card.evaluate((n) => n.classList.contains("open")))) { await card.locator(".ex-head").click(); await p4.waitForTimeout(200); }
+      const btn = card.locator(".check-btn:not(.done)");
+      if (!(await btn.count())) break;
+      await btn.first().click(); await p4.waitForTimeout(250);
+    }
+  };
+  await logAll4("Barbell Hip Thrust"); await logAll4("Dead Bug");
+  await p4.getByRole("button", { name: "Finish workout" }).click(); await p4.waitForTimeout(500);
+  const fin4 = await p4.locator(".sheet").innerText();
+  ok(/Workout saved/.test(fin4) && /Glutes/.test(fin4) && /Core/.test(fin4) && !/Biceps/.test(fin4), "the summary shows this week's glute and core sets");
+  await p4.getByRole("button", { name: "Done" }).click(); await p4.waitForTimeout(500);
+  const ws4 = await p4.evaluate(async () => {
+    const { sets } = await import(new URL("js/db.js", location.href).href);
+    const a = await import(new URL("js/analytics.js", location.href).href);
+    const u = await import(new URL("js/util.js", location.href).href);
+    const all = await sets.all();
+    return { n: all.length, m: a.muscleSets(all, u.weekStart(u.today()), u.today()) };
+  });
+  ok(ws4.n === 4 && ws4.m.glutes === 2 && ws4.m.hams === 1 && ws4.m.core === 2, `4 sets saved: glutes ${ws4.m.glutes}, hamstrings ${ws4.m.hams} (half of each thrust), core ${ws4.m.core}`);
+
+  await go4("#run");
+  const rn4 = await t4();
+  ok(!/Race projection|Bloomsday|prescribed/i.test(rn4) && /Recent runs/.test(rn4), "Run: no run plan and no race projection, just your runs");
+  await go4("#stats");
+  const sx4 = await t4();
+  ok(/Lower-body and core hard sets per week/.test(sx4) && !/Form, projected to/.test(sx4) && !/Pull : push/.test(sx4), "Stats: lower-body and core sets, no race-day form, no push:pull");
+  ok(await fits4(), "Stats (lifting only) fits the phone width");
+  await go4("#lab");
+  ok(!/What if/.test(await p4.locator(".chips-row.jump").innerText().catch(() => "")) && !(await p4.locator("#whatif").count()), "Lab: no race what-if");
+  await go4("#body");
+  const bd4 = (await p4.locator(".field-label").allInnerTexts()).map((l) => l.toLowerCase());
+  ok(["waist (in)", "lower belly (in)", "hips (in)", "thigh (in)"].every((l) => bd4.includes(l)) && !bd4.includes("arm (flexed) (in)"), `Body measures ${bd4.filter((l) => /\(in\)/.test(l)).join(", ")}`);
+  await go4("#settings");
+  const se4 = await t4();
+  ok(/Program/.test(se4) && (await p4.locator("#program .chip.on").first().innerText()) === "Lifting only" && (await p4.locator("#program .day-chips .chip.on").count()) === 4 && !/Goal race/.test(se4),
+    "Settings: Program shows lifting only and the four days; no goal race");
+  ok(await fits4(), "Settings (lifting only) fits the phone width");
+  if (SHOTS) await p4.locator("#program").screenshot({ path: join(OUT, "15-lift-only-settings-program.png") });
+  // a fifth day rotates the plan instead of repeating a weekday
+  await p4.locator("#program .day-chips .chip", { hasText: "Sat" }).click(); await p4.waitForTimeout(600);
+  const rot4 = await p4.evaluate(async () => {
+    const rp = await import(new URL("js/plans/run-plan.js", location.href).href);
+    const u = await import(new URL("js/util.js", location.href).href);
+    const { state } = await import(new URL("js/store.js", location.href).href);
+    const out = [];
+    for (let i = 0; i < 21; i++) for (const x of rp.sessionsFor(u.addDays(state.settings.programStart, i))) out.push(x.lift);
+    return out.join("");
+  });
+  ok(rot4.startsWith("ABCDA") && rot4.length >= 13, `five lift days rotate through the four plan days (${rot4})`);
+  await p4.locator("#program .day-chips .chip", { hasText: "Sat" }).click(); await p4.waitForTimeout(400);
+  // and back to the run plan
+  await p4.locator("#program .chip", { hasText: "Run plan + lifts" }).click(); await p4.waitForTimeout(600);
+  const back4 = await p4.evaluate(async () => {
+    const { state } = await import(new URL("js/store.js", location.href).href);
+    const rp = await import(new URL("js/plans/run-plan.js", location.href).href);
+    const u = await import(new URL("js/util.js", location.href).href);
+    let runs = 0;
+    for (let i = 0; i < 7; i++) runs += rp.sessionsFor(u.addDays(u.today(), i)).filter((x) => x.kind === "run" || x.kind === "race").length;
+    return { program: state.settings.program, plan: state.settings.liftPlan, runs };
+  });
+  await go4("#today");
+  ok(back4.program === "run" && back4.plan === "Upper Hypertrophy (Run Block)" && back4.runs > 0 && /Bloomsday/.test(await t4()) && await p4.locator('.tabbar a[data-tab="run"]').isVisible(),
+    "switching back brings the run plan, the upper-body lifts and the Run tab");
+  await ctx4.close();
 }
 
 console.log(`\nErrors in the page: ${errors.length ? "\n  " + errors.join("\n  ") : "none"}`);

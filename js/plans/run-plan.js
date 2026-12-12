@@ -3,8 +3,9 @@
 // Wording follows the neighborhood-loop revision: easy/long runs are governed by
 // HR ≤ 145 (walk the steep climbs), harder sessions by effort and HR, not pace.
 
-import { weekStart, daysBetween, weekday, addDays } from "../util.js";
-import { state } from "../store.js";
+import { weekStart, daysBetween, weekday, addDays, today } from "../util.js";
+import { state, activePlans } from "../store.js";
+import { PLAN_META } from "./lift-plans.js";
 
 export const PLAN = { name: "Husky to Bloomsday", start: "2026-11-02", race: "2027-05-02" };
 
@@ -306,7 +307,74 @@ function buildWeeks() {
 
 let WEEKS;
 export function weeks() { return (WEEKS ||= buildWeeks()); }
-export function resetPlanCache() { WEEKS = null; }
+export function resetPlanCache() { WEEKS = null; LIFT_WEEKS.clear(); }
+
+// ── lifting only (Settings → Program) ─────────────────────────────
+// A phone that follows a lift plan and no run plan. The plan's days run in order (A, B, C, D…) on
+// the weekdays chosen, carrying on through the plan when there are fewer weekdays than plan days.
+// Week 1 is two sets of everything (find the loads); then three weeks of three sets and a two-set
+// down week, repeating. Runs and walks still count toward load and recovery; none are prescribed.
+export const liftOnly = (s = state.settings) => s.program === "lift";
+export const programName = (s = state.settings) => (liftOnly(s) ? s.liftPlan || "Lifting" : PLAN.name);
+/** The weekdays chosen for lifting (Mon = 0), sorted. */
+export function liftWeekdays(s = state.settings) {
+  const d = (Array.isArray(s.liftDays) ? s.liftDays : String(s.liftDays || "").split(",")).map(Number).filter((i) => Number.isInteger(i) && i >= 0 && i <= 6);
+  return [...new Set(d)].sort((x, y) => x - y);
+}
+/** Where a lifting-only program starts on a given day: this week if at least half its lift days are still ahead, else next Monday. */
+export function suggestedStart(days, d = today()) {
+  const left = days.filter((i) => i >= weekday(d)).length;
+  return days.length && left * 2 >= days.length ? d : addDays(weekStart(d), 7);
+}
+function planDayNames(s) {
+  const plans = activePlans();
+  const name = plans[s.liftPlan] ? s.liftPlan : Object.keys(plans)[0];
+  return name ? Object.keys(plans[name] || {}) : [];
+}
+const LIFT_WEEKS = new Map();
+let liftKey = "";
+function liftDaySession(letter, dayName, sets, s, note = "") {
+  const [head, ...rest] = dayName.split(" · ");
+  const full = PLAN_META[s.liftPlan]?.mins || 40;
+  return S({ kind: "lift", lift: letter, sets, slot: "ANY", mins: sets >= 3 ? full : Math.round(full * 0.75),
+    title: `${head} · ${sets} sets`,
+    detail: `${rest.length ? `${rest.join(" · ")}. ` : ""}5 min warm-up, then the supersets. End each set 1–3 reps short of failure.${note}` });
+}
+function liftWeekAt(mon, s) {
+  const start = s.programStart || weekStart(today()), first = weekStart(start);
+  if (mon < first) return null;
+  const n = Math.floor(daysBetween(first, mon) / 7) + 1;
+  const wd = liftWeekdays(s), names = planDayNames(s);
+  if (!wd.length || !names.length) return wk(n, mon, null, wd.length ? "No lift plan yet: make one under Lift → Edit plans." : "No lift days chosen: pick them in Settings → Program.", {});
+  const down = n > 1 && (n - 1) % 4 === 0, learn = n === 1, sets = learn || down ? 2 : 3;
+  // Sessions laid end to end from the start date, so the first one is always the plan's first day.
+  const before = wd.filter((i) => addDays(first, i) < start).length;
+  const days = {};
+  let firstOfWeek = true;
+  wd.forEach((dow, j) => {
+    if (addDays(mon, dow) < start) return;
+    const k = ((n - 1) * wd.length + j - before) % names.length;
+    const tape = firstOfWeek && (learn || down) ? (learn ? " First day: measure your waist and hips (Stats → Body) so there's a starting point." : " Tape day: waist and hips, same spots as last time.") : "";
+    days[dow] = [liftDaySession(String.fromCharCode(65 + k), names[k], sets, s, `${learn ? " First week: find weights that leave 2–3 reps in reserve." : ""}${tape}`)];
+    firstOfWeek = false;
+  });
+  const pos = (n - 2) % 4;
+  const focus = learn ? "Week 1: two sets of everything while you find your weights. Stop each set with 2–3 reps left in the tank."
+    : down ? "Down week: two sets at the same weights. Lighter weeks are when the last three sink in."
+    : pos === 0 ? `${n === 2 ? "Three sets from here" : "Back to three sets after the down week"}. When every set reaches the top of its range, the logger moves the weight up.`
+    : pos === 1 ? "Three sets. Beat last week's reps or weight on at least one lift each day."
+    : "Last full week before the down week: make the reps count.";
+  return wk(n, mon, null, focus, days, { down });
+}
+/** The plan week starting on Monday `mon`: the run plan's, or a lifting-only week. */
+function weekAt(mon) {
+  if (!liftOnly()) return weeks().find((w) => w.monday === mon) || null;
+  const s = state.settings;
+  const key = [s.programStart, liftWeekdays(s).join(), s.liftPlan, planDayNames(s).join("§")].join("|");
+  if (key !== liftKey) { LIFT_WEEKS.clear(); liftKey = key; }
+  if (!LIFT_WEEKS.has(mon)) LIFT_WEEKS.set(mon, liftWeekAt(mon, s));
+  return LIFT_WEEKS.get(mon);
+}
 
 /**
  * The plan week for a date, after any change accepted from the weekly review (state.planAdjust: {monday: {type, from}}):
@@ -317,22 +385,23 @@ export function resetPlanCache() { WEEKS = null; }
  */
 export function weekFor(iso) {
   const mon = weekStart(iso);
-  const own = weeks().find((w) => w.monday === mon) || null;
+  const own = weekAt(mon);
   const adj = (state.planAdjust || {})[mon];
   if (!own || !adj) return own;
-  const src = adj.type === "repeat" || adj.type === "swap" ? weeks().find((w) => w.monday === adj.from) || own : own;
+  const src = adj.type === "repeat" || adj.type === "swap" ? weekAt(adj.from) || own : own;
   const focus = { repeat: `Repeat of ${fmtShortIso(src.monday)}'s week: ${src.focus}`, swap: src.down ? `Down week, brought forward. ${src.focus}` : `Moved back a week. ${src.focus}`,
     ease: `Eased: quality cut to about two thirds, the long run 20% shorter, lifts at 2 sets. ${own.focus}`, longer: `${own.focus} Long run 5 minutes longer.` }[adj.type] || own.focus;
   return { ...src, n: own.n, monday: mon, adjusted: adj, focus };
 }
 const fmtShortIso = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-export function phaseFor(iso) { return PHASES.find((ph) => iso >= ph.start && iso <= ph.end) || null; }
+export function phaseFor(iso) { return liftOnly() ? null : PHASES.find((ph) => iso >= ph.start && iso <= ph.end) || null; }
 
 /** The plan for a local date, with any accepted week change (each session gets a stable id "date#i"). */
 function baseSessions(iso) {
   const w = weekFor(iso);
   if (!w) return [];
   const list = (w.days[weekday(iso)] || []).map((s, i) => ({ ...s, id: `${iso}#${i}`, date: iso, week: w.n, down: w.down }));
+  if (liftOnly() && state.settings.programStart && iso < state.settings.programStart) return [];
   const t = w.adjusted?.type;
   return t === "ease" ? list.map(eased) : t === "longer" ? list.map(longer) : list;
 }
@@ -340,7 +409,7 @@ function baseSessions(iso) {
 const isMainRep = (st) => st.kind === "work" && !/^(Stride|Pickup|Sprint)/.test(st.label);
 /** An eased session: lifts at 2 sets, quality runs at about two thirds of the reps, long runs about 20% shorter. */
 function eased(s) {
-  if (s.kind === "lift" && s.sets > 2) return { ...s, sets: 2, mins: 32, title: s.title.replace(/\d+ sets/, "2 sets"), detail: `${s.detail} Eased week: 2 sets.` };
+  if (s.kind === "lift" && s.sets > 2) return { ...s, sets: 2, mins: Math.round(s.mins * 0.76), title: s.title.replace(/\d+ sets/, "2 sets"), detail: `${s.detail} Eased week: 2 sets.` };
   if (s.kind !== "run" || !s.steps?.length) return s;
   if (s.type === "long") {
     const m = Math.max(30, Math.round(((s.run - 3) * 0.8) / 5) * 5);
@@ -400,6 +469,12 @@ function ergSwap(s, sw) {
       : `${why}the BikeErg instead: ${mins} min easy, 100–115 W at 85–95 rpm, HR ≤${cap()}.` };
 }
 export function planStatus(iso) {
+  if (liftOnly()) {
+    const start = state.settings.programStart;
+    if (start && iso < start) return { state: "before", program: "lift", daysToStart: daysBetween(iso, start) };
+    const w = weekFor(iso);
+    return w ? { state: "on", program: "lift", week: w, phase: null, daysToRace: null } : { state: "after", program: "lift" };
+  }
   if (iso < PLAN.start) return { state: "before", daysToStart: daysBetween(iso, PLAN.start) };
   if (iso > PLAN.race) return { state: "after" };
   const w = weekFor(iso);
@@ -408,7 +483,7 @@ export function planStatus(iso) {
 /** Planned running minutes for the week containing iso (after moves and weather swaps). */
 export function plannedRunMinutes(iso) {
   const w = weekFor(iso);
-  if (!w) return null;
+  if (!w || liftOnly()) return null;
   let total = 0;
   for (let i = 0; i < 7; i++) for (const s of sessionsFor(addDays(w.monday, i))) if (s.kind === "run" || s.kind === "race") total += s.run || 0;
   return total;

@@ -57,8 +57,8 @@ export async function buildCsvFiles() {
   files.push({ name: `workout_bodyweight_${d}.csv`, text: toCsv(["Date", "Body weight (lb)"],
     (bw || []).slice().sort((a, b) => a.date.localeCompare(b.date)).map((e) => [e.date, e.weight])) });
 
-  files.push({ name: `workout_measurements_${d}.csv`, text: toCsv(["Date", "Shoulders (in)", "Chest (in)", "Arm flexed (in)", "Waist (in)"],
-    (ms || []).slice().sort((a, b) => a.date.localeCompare(b.date)).map((m) => [m.date, m.shoulders ?? "", m.chest ?? "", m.arm ?? "", m.waist ?? ""])) });
+  files.push({ name: `workout_measurements_${d}.csv`, text: toCsv(["Date", "Shoulders (in)", "Chest (in)", "Arm flexed (in)", "Waist (in)", "Lower belly (in)", "Hips (in)", "Thigh (in)"],
+    (ms || []).slice().sort((a, b) => a.date.localeCompare(b.date)).map((m) => [m.date, m.shoulders ?? "", m.chest ?? "", m.arm ?? "", m.waist ?? "", m.lowbelly ?? "", m.hips ?? "", m.thigh ?? ""])) });
 
   const planRows = [];
   for (const [plan, daysObj] of Object.entries(state.planEdits || {})) {
@@ -109,7 +109,7 @@ function kindOf(header) {
   if (h.has("exercise") && (h.has("reps") || h.has("weight lb") || h.has("weight lbs"))) return "lifts";
   if (h.has("resting hr") || h.has("hrv ms") || h.has("sleep min") || h.has("vo2 max")) return "health";
   if (h.has("body weight lb") || h.has("body weight lbs")) return "bodyweight";
-  if (h.has("shoulders in") || h.has("waist in") || h.has("arm flexed in")) return "measurements";
+  if (h.has("shoulders in") || h.has("waist in") || h.has("arm flexed in") || h.has("hips in")) return "measurements";
   if (h.has("journal tags")) return "journal";
   if (h.has("experiment id")) return "experiments";
   return null;
@@ -214,7 +214,8 @@ async function restoreMeasurements(items) {
   for (const r of items) {
     const date = iso(r.date);
     if (!date || have.has(date)) continue;
-    const rec = { date, shoulders: num(r["shoulders in"]), chest: num(r["chest in"]), arm: num(r["arm flexed in"]), waist: num(r["waist in"]) };
+    const rec = { date, shoulders: num(r["shoulders in"]), chest: num(r["chest in"]), arm: num(r["arm flexed in"]), waist: num(r["waist in"]),
+      lowbelly: num(r["lower belly in"]), hips: num(r["hips in"]), thigh: num(r["thigh in"]) };
     for (const k of Object.keys(rec)) if (rec[k] == null) delete rec[k];
     if (Object.keys(rec).length < 2) continue;
     all.push(rec); have.add(date); added++;

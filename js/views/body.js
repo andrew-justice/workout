@@ -1,8 +1,11 @@
-// body.js — tape measurements (shoulders, chest, arm, waist) and progress photos, with a side-by-side
-// compare. The scale can't say whether the shoulders and arms are growing; these can.
+// body.js — tape measurements and progress photos, with a side-by-side compare. The scale can't say
+// whether the shoulders and arms are growing, or the waist shrinking while the glutes build; these can.
+// The run plan's upper-body block tracks shoulders, chest, arm and waist; lifting only tracks waist,
+// lower belly, hips and thigh. Any spot with data always shows.
 // Measurements live in kv "measurements" (in the CSV backup); photos in their own store, on this phone only.
 import { el, clear, today, toast, emit, fmtDay, fmtShort, fmtNum, round, sheet, confirmSheet, pickFile, uid } from "../util.js";
 import { kv, photos as photoDB } from "../db.js";
+import { state } from "../store.js";
 import { sparkline, chartCard } from "../charts.js";
 import { zipFiles } from "../csv.js";
 import { changeOver } from "../insights.js";
@@ -13,7 +16,17 @@ export const MEASURES = [
   { key: "chest", label: "Chest", hint: "at the nipples, arms down, after a normal breath out" },
   { key: "arm", label: "Arm (flexed)", hint: "right arm, flexed, at the peak of the biceps" },
   { key: "waist", label: "Waist", hint: "at the navel, relaxed" },
+  { key: "lowbelly", label: "Lower belly", hint: "2 inches below the navel, relaxed" },
+  { key: "hips", label: "Hips", hint: "around the widest part of the glutes, feet together" },
+  { key: "thigh", label: "Thigh", hint: "right leg, the widest part, standing relaxed" },
 ];
+const SPOTS = { run: ["shoulders", "chest", "arm", "waist"], lift: ["waist", "lowbelly", "hips", "thigh"] };
+/** The spots this phone measures: its program's four, plus any other that already has data. */
+export function measuresFor(list = []) {
+  const want = new Set(SPOTS[state.settings.program === "lift" ? "lift" : "run"]);
+  for (const m of list) for (const k of Object.keys(m)) if (m[k] > 0) want.add(k);
+  return MEASURES.filter((m) => want.has(m.key));
+}
 const POSES = [["front", "Front"], ["side", "Side"], ["back", "Back"]];
 const urls = new Map();
 let pose = "front";
@@ -54,15 +67,16 @@ const repaint = (root) => { const y = window.scrollY; clear(root); render(root).
 function logCard(root, list) {
   const last = list.at(-1) || {};
   const dateIn = el("input", { class: "text-input", type: "date", value: today(), "aria-label": "Date" });
-  const inputs = Object.fromEntries(MEASURES.map((m) => [m.key, el("input", { class: "text-input mono", type: "number", inputmode: "decimal", step: "0.1",
+  const spots = MEASURES.filter((m) => SPOTS[state.settings.program === "lift" ? "lift" : "run"].includes(m.key));
+  const inputs = Object.fromEntries(spots.map((m) => [m.key, el("input", { class: "text-input mono", type: "number", inputmode: "decimal", step: "0.1",
     placeholder: last[m.key] ? String(last[m.key]) : "in", "aria-label": `${m.label} (inches)` })]));
   return section("Log measurements", el("div", { class: "card form" },
     el("label", { class: "field" }, el("span", { class: "field-label" }, "Date"), dateIn),
-    el("div", { class: "grid2" }, MEASURES.map((m) => el("label", { class: "field" }, el("span", { class: "field-label" }, `${m.label} (in)`), inputs[m.key],
+    el("div", { class: "grid2" }, spots.map((m) => el("label", { class: "field" }, el("span", { class: "field-label" }, `${m.label} (in)`), inputs[m.key],
       el("span", { class: "field-hint" }, m.hint)))),
     el("button", { class: "btn accent full", onclick: async () => {
       const rec = { date: dateIn.value || today() };
-      for (const m of MEASURES) { const v = parseFloat(String(inputs[m.key].value).replace(",", ".")); if (v > 3 && v < 90) rec[m.key] = round(v, 2); }
+      for (const m of spots) { const v = parseFloat(String(inputs[m.key].value).replace(",", ".")); if (v > 3 && v < 90) rec[m.key] = round(v, 2); }
       if (Object.keys(rec).length < 2) { toast("Enter at least one measurement in inches"); return; }
       const all = (await kv.get("measurements")) || [];
       const i = all.findIndex((x) => x.date === rec.date);
@@ -73,18 +87,20 @@ function logCard(root, list) {
 
 function trendCard(list) {
   if (!list.length) return emptyState("No measurements yet. The first set is your baseline; size shows here as it changes.");
-  const rows = MEASURES.map((m) => {
+  const shown = measuresFor(list);
+  const rows = shown.map((m) => {
     const pts = measureSeries(list, m.key);
     const c90 = changeOver(pts, 90), all = pts.length > 1 ? pts.at(-1).y - pts[0].y : null;
     return { m, pts, c90, all };
   }).filter((r) => r.pts.length);
   const sign = (v) => (v == null ? "—" : `${v > 0 ? "+" : v < 0 ? "−" : ""}${fmtNum(Math.abs(v), 2)}`);
-  return chartCard("Measurements", `Inches. Change over 90 days and since ${fmtShort(list[0].date)}. Waist rising faster than arms and chest means the gain is mostly fat.`,
+  return chartCard("Measurements", `Inches. Change over 90 days and since ${fmtShort(list[0].date)}. ${state.settings.program === "lift"
+    ? "A shrinking waist and lower belly while the hips hold is fat going and muscle staying." : "Waist rising faster than arms and chest means the gain is mostly fat."}`,
     el("div", { class: "lift-trends" }, rows.map((r) => el("div", { class: "lt-row" },
       el("span", { class: "lt-name" }, r.m.label), sparkline(r.pts.map((p) => p.y), { w: 84, h: 26 }),
       el("span", { class: "lt-val mono" }, fmtNum(r.pts.at(-1).y, 1)),
       el("span", { class: `lt-delta mono ${r.c90?.change > 0 ? "up" : r.c90?.change < 0 ? "down" : ""}` }, sign(r.c90?.change))))),
-    { cols: ["Date", ...MEASURES.map((m) => m.label)], rows: list.slice().reverse().map((x) => [fmtShort(x.date), ...MEASURES.map((m) => (x[m.key] ? fmtNum(x[m.key], 2) : "—"))]) });
+    { cols: ["Date", ...shown.map((m) => m.label)], rows: list.slice().reverse().map((x) => [fmtShort(x.date), ...shown.map((m) => (x[m.key] ? fmtNum(x[m.key], 2) : "—"))]) });
 }
 
 async function photosSection(root, pics) {

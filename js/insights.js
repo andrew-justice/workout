@@ -15,7 +15,7 @@
 //   projectionTrend / raceSplits   the race projection over time and a split plan for race day
 import { addDays, weekStart, localDate, daysBetween, median, mean, sd, sum, round, clamp, groupBy } from "./util.js";
 import { isRun, isErg, isWalk, isLiftAct, categorize, workingSets, readiness, e1rm, minetti, recentBests, projectRace, exerciseHistory } from "./analytics.js";
-import { classify, canon } from "./library.js";
+import { classify, canon, LOWER, isTimed } from "./library.js";
 
 // ════════════════════════════ lifts recorded twice ════════════════════════════
 const isNoon = (ms) => { const d = new Date(ms); return d.getHours() === 12 && d.getMinutes() === 0 && d.getSeconds() === 0; };
@@ -312,7 +312,7 @@ export function ergSessions(acts, from = "0000") {
 /** "push", "pull" or null (laterals, legs, core). */
 export function moveKind(name) {
   const { primary } = classify(name);
-  if (primary === "legs" || primary === "core" || primary === "warmup") return null;
+  if (LOWER.has(primary) || primary === "core" || primary === "warmup") return null;
   const n = canon(name).toLowerCase();
   if (/rear delt|face pull|row|pull|chin|shrug|curl/.test(n) || primary === "back" || primary === "biceps") return "pull";
   if (/press|push-up|dip|fly|skull|extension|kickback|pushdown/.test(n) || primary === "chest" || primary === "triceps") return "push";
@@ -328,7 +328,8 @@ export function setQuality(sets, date, days = 28) {
   for (const s of ws) { const k = moveKind(s.exercise); if (k === "push") push++; else if (k === "pull") pull++; }
   const withRpe = ws.filter((s) => +s.rpe > 0);
   return { n: ws.length, push, pull, ratio: push ? pull / push : null,
-    inRange: ws.filter((s) => +s.reps >= 6 && +s.reps <= 20).length / ws.length,
+    // Holds and carries log seconds, not reps: they don't count for or against the rep range.
+    inRange: (() => { const rs = ws.filter((s) => !isTimed(s.exercise)); return rs.length ? rs.filter((s) => +s.reps >= 6 && +s.reps <= 20).length / rs.length : 1; })(),
     rpeShare: withRpe.length / ws.length, avgRpe: withRpe.length ? mean(withRpe.map((s) => +s.rpe)) : null,
     hardShare: withRpe.length ? withRpe.filter((s) => +s.rpe >= 7).length / withRpe.length : null };
 }

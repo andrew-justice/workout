@@ -3,15 +3,15 @@ import { el, today, addDays, weekStart, fmtShort, pace, mi, fmtNum, round, mean,
 import { state, activePlans } from "../store.js";
 import { loadAll } from "../data.js";
 import { weekly, isRun, muscleSets, workingSets, exerciseHistory, liftSessions, liftTotals, liftInsights, exerciseTable, trendSummary, e1rm } from "../analytics.js";
-import { weekFor, phaseFor, sessionsFor } from "../plans/run-plan.js";
-import { FOCUS_GROUPS, GROUP_LABEL, GROUPS, isWarmup, canon } from "../library.js";
+import { weekFor, phaseFor, sessionsFor, liftOnly } from "../plans/run-plan.js";
+import { focusGroups, focusLabel, GROUP_LABEL, GROUPS, isWarmup, canon } from "../library.js";
 import { columnChart, lineChart, hbars, sparkline, heatCalendar, chartCard, stackedColumns, sleepWindows, zoneCalendar } from "../charts.js";
 import { sleepNights, clockText, hm } from "../sleep.js";
 import { getJournal, tagEffects } from "../journal.js";
 import { trainingContext, formLabel, runLoadRatio, personalRates, plannedLoad, projectForm, recoveryScore, weeklyMean, isEasyRun, avgEfficiency,
   ergSessions, setQuality, sleepEffect, gainRate, matchLifts, changeOver, strengthForWeight, bodyWeights, strainOf, strainTarget, usualRange, fitnessAge, vo2Norm } from "../insights.js";
 import { muscleMap } from "../musclemap.js";
-import { MEASURES, measureSeries } from "./body.js";
+import { measuresFor, measureSeries } from "./body.js";
 import { pageHead, section, emptyState, icon } from "./common.js";
 
 const PERIODS = { "4W": 4, "12W": 12, "6M": 26, "1Y": 52 };
@@ -204,35 +204,37 @@ export async function render(root) {
         el("div", {}, el("span", { class: "note-tag" }, n.tag), el("span", {}, n.text)))))));
 
     const perWeek = rows.map((r) => ({ week: r.week, m: muscleSets(data.sets, r.week, addDays(r.week, 6)) }));
-    const upper = (m) => FOCUS_GROUPS.reduce((a, g) => a + m[g], 0);
-    str.appendChild(chartCard("Upper-body hard sets per week", "Chest, back, shoulders and arms; a secondary muscle counts half.",
-      columnChart({ data: perWeek.map((w) => ({ label: md(w.week), value: round(upper(w.m), 1), tip: `Week of ${fmtShort(w.week)}` })), partialLast: true, fmt: (v) => fmtNum(v, v % 1 ? 1 : 0) }),
-      { cols: ["Week", ...FOCUS_GROUPS.map((g) => GROUP_LABEL[g])], rows: perWeek.map((w) => [md(w.week), ...FOCUS_GROUPS.map((g) => round(w.m[g], 1))]) }));
+    const FOCUS = focusGroups();
+    const focused = (m) => FOCUS.reduce((a, g) => a + m[g], 0);
+    const names = FOCUS.map((g) => GROUP_LABEL[g].toLowerCase());
+    str.appendChild(chartCard(`${focusLabel()} hard sets per week`, `${names.slice(0, -1).join(", ")}${names.length > 1 ? " and " : ""}${names.at(-1)}; a secondary muscle counts half.`.replace(/^./, (c) => c.toUpperCase()),
+      columnChart({ data: perWeek.map((w) => ({ label: md(w.week), value: round(focused(w.m), 1), tip: `Week of ${fmtShort(w.week)}` })), partialLast: true, fmt: (v) => fmtNum(v, v % 1 ? 1 : 0) }),
+      { cols: ["Week", ...FOCUS.map((g) => GROUP_LABEL[g])], rows: perWeek.map((w) => [md(w.week), ...FOCUS.map((g) => round(w.m[g], 1))]) }));
     const vols = rows.map((r) => ({ label: md(r.week), value: liftTotals(data.sets, r.week, addDays(r.week, 6)).volume, tip: `Week of ${fmtShort(r.week)}` }));
     str.appendChild(chartCard("Volume per week", "Weight × reps across every working set, in lb.",
       columnChart({ data: vols, partialLast: true, fmt: (v, tick) => (tick ? (v >= 1000 ? `${round(v / 1000, v % 1000 ? 1 : 0)}K` : String(Math.round(v))) : fmtNum(v)) }),
       { cols: ["Week", "Volume (lb)"], rows: vols.map((v) => [v.label, fmtNum(v.value)]) }));
     // Completed weeks, counted from the first week with lifting in the period.
-    const firstLift = perWeek.findIndex((w) => upper(w.m) > 0);
+    const firstLift = perWeek.findIndex((w) => focused(w.m) > 0);
     const done = perWeek.slice(Math.max(0, firstLift), -1);
     const full = done.length ? done : perWeek.slice(-1);
-    const avg = Object.fromEntries(FOCUS_GROUPS.map((g) => [g, mean(full.map((w) => w.m[g]))]));
+    const avg = Object.fromEntries(FOCUS.map((g) => [g, mean(full.map((w) => w.m[g]))]));
     const avgAll = Object.fromEntries(GROUPS.map((g) => [g, round(mean(full.map((w) => w.m[g])) || 0, 1)]));
     str.appendChild(chartCard("Average sets per muscle, per week", `${full.length} completed week${full.length === 1 ? "" : "s"} with lifting. Band = ${s.muscleTargetLo}–${s.muscleTargetHi}, the growth range.`,
       el("div", {}, muscleMap({ sets: avgAll, lo: s.muscleTargetLo, hi: s.muscleTargetHi, unit: "sets a week" }),
-        hbars({ rows: FOCUS_GROUPS.map((g) => ({ label: GROUP_LABEL[g], value: round(avg[g], 1) })), band: { lo: s.muscleTargetLo, hi: s.muscleTargetHi }, max: Math.max(24, s.muscleTargetHi + 4), fmt: (v) => fmtNum(v, 1) })),
+        hbars({ rows: FOCUS.map((g) => ({ label: GROUP_LABEL[g], value: round(avg[g], 1) })), band: { lo: s.muscleTargetLo, hi: s.muscleTargetHi }, max: Math.max(24, s.muscleTargetHi + 4), fmt: (v) => fmtNum(v, 1) })),
       { cols: ["Muscle", "Sets / week"], rows: GROUPS.map((g) => [GROUP_LABEL[g], avgAll[g]]) }));
     const q = setQuality(data.sets, d, 28);
     if (q) {
       const tips = [];
-      if (q.ratio != null) tips.push(q.ratio < 0.8 ? note("warn", "Balance", `${q.push} pressing sets to ${q.pull} pulling. Add a row or rear-delt set to each session: a wider back, and shoulders that stay healthy.`)
+      if (q.ratio != null && q.push + q.pull >= 6) tips.push(q.ratio < 0.8 ? note("warn", "Balance", `${q.push} pressing sets to ${q.pull} pulling. Add a row or rear-delt set to each session: a wider back, and shoulders that stay healthy.`)
         : note("up", "Balance", `${q.pull} pulling sets to ${q.push} pressing: pulling keeps pace, good for back width and shoulder health.`));
       if (q.inRange < 0.7) tips.push(note("info", "Reps", `${Math.round(q.inRange * 100)}% of sets landed in 6–20 reps, where most growth comes from.`));
       if (q.rpeShare < 0.5) tips.push(note("info", "Effort", `RPE is logged on ${Math.round(q.rpeShare * 100)}% of sets. Log it on most, so hard sets can be told from easy ones.`));
       else if (q.hardShare != null && q.hardShare < 0.6) tips.push(note("warn", "Effort", `${Math.round(q.hardShare * 100)}% of logged sets were RPE 7 or harder. Growth sets should end 1–3 reps short of failure.`));
       str.appendChild(chartCard("Set quality, last 4 weeks", "",
-        el("div", {}, el("div", { class: "tiles three" },
-          tile("Pull : push", q.ratio != null ? fmtNum(q.ratio, 1) : "—", `${q.pull} : ${q.push} sets`),
+        el("div", {}, el("div", { class: `tiles ${q.push + q.pull ? "three" : "two"}` },
+          q.push + q.pull ? tile("Pull : push", q.ratio != null ? fmtNum(q.ratio, 1) : "—", `${q.pull} : ${q.push} sets`) : null,
           tile("6–20 reps", `${Math.round(q.inRange * 100)}%`, "of sets"),
           tile("Avg RPE", q.avgRpe ? fmtNum(q.avgRpe, 1) : "—", q.rpeShare ? `${Math.round(q.rpeShare * 100)}% logged` : "not logged")),
         tips.length ? el("div", { class: "notes" }, tips) : null)));
@@ -270,12 +272,17 @@ export async function render(root) {
   const bf = series("bodyfat"), lean = series("lean");
   if (bf.length >= 2) body.appendChild(chartCard("Body fat", "", lineChart({ series: [{ name: "Body fat %", points: bf }], fmt: (v) => `${fmtNum(v, 1)}%` }),
     { cols: ["Date", "%"], rows: bf.slice().reverse().map((p) => [md(p.x), p.y]) }));
-  if (lean.length >= 2) body.appendChild(chartCard("Lean body mass", "The number that should climb while you build.", lineChart({ series: [{ name: "Lean mass", points: lean }], fmt: (v) => fmtNum(v, 1) }),
+  if (lean.length >= 2) body.appendChild(chartCard("Lean body mass", liftOnly() ? "Everything that isn't fat: the number to hold on to while the scale moves." : "The number that should climb while you build.", lineChart({ series: [{ name: "Lean mass", points: lean }], fmt: (v) => fmtNum(v, 1) }),
     { cols: ["Date", "lb"], rows: lean.slice().reverse().map((p) => [md(p.x), p.y]) }));
   const gr = gainRate([...wMap.entries()].map(([x, y]) => ({ x, y })), d);
   if (gr) {
     const lb = `${fmtNum(Math.abs(gr.perMonth), 1)} lb a month (${gr.pct > 0 ? "+" : gr.pct < 0 ? "−" : ""}${fmtNum(Math.abs(gr.pct), 2)}% of body weight)`;
-    body.appendChild(note(gr.verdict === "lean" ? "up" : gr.verdict === "holding" ? "info" : "warn", "Trend",
+    if (liftOnly()) body.appendChild(note(gr.pct < -4 ? "warn" : "info", "Trend", // lifting only: the tape is the judge, not size
+      gr.verdict === "losing" ? (gr.pct < -4 ? `Losing ${lb}: on the fast side. Keep lifting and keep protein up so it comes off as fat, not muscle.`
+        : `Losing ${lb}: a steady pace. Keep the lifts moving up so it comes off as fat, not muscle.`)
+        : gr.verdict === "holding" ? "Weight steady over 8 weeks. With lifting the tape can move while the scale doesn't: the waist and hips under Measurements tell you more."
+          : `Gaining ${lb}. Some of it is muscle from the training; the waist measurement shows whether any is fat.`));
+    else body.appendChild(note(gr.verdict === "lean" ? "up" : gr.verdict === "holding" ? "info" : "warn", "Trend",
       gr.verdict === "lean" ? `Gaining ${lb}: inside the lean-gain range of 0.25–0.75% a month. Keep it there.`
         : gr.verdict === "fast" ? `Gaining ${lb}: faster than muscle can be built, so some of it is fat. Ease the surplus a little.`
           : gr.verdict === "holding" ? `Weight steady over 8 weeks. Building size usually takes a slow gain of 0.25–0.75% a month: a little more food on lifting days.`
@@ -283,7 +290,8 @@ export async function render(root) {
   }
   const ms = data.measurements || [];
   if (ms.length) {
-    const rowsM = MEASURES.map((m) => ({ m, pts: measureSeries(ms, m.key) })).filter((r) => r.pts.length);
+    const shown = measuresFor(ms);
+    const rowsM = shown.map((m) => ({ m, pts: measureSeries(ms, m.key) })).filter((r) => r.pts.length);
     body.appendChild(chartCard("Measurements", "Inches; change over 90 days. Tap for photos and the full history.",
       el("a", { class: "lift-trends", href: "#body" }, rowsM.map((r) => {
         const c = changeOver(r.pts, 90, d)?.change;
@@ -291,7 +299,7 @@ export async function render(root) {
           el("span", { class: "lt-val mono" }, fmtNum(r.pts.at(-1).y, 1)),
           el("span", { class: `lt-delta mono ${c > 0 ? "up" : c < 0 ? "down" : ""}` }, c == null ? "—" : signed(c, 2)));
       })),
-      { cols: ["Date", ...MEASURES.map((m) => m.label)], rows: ms.slice().reverse().map((x) => [md(x.date), ...MEASURES.map((m) => x[m.key] ?? "—")]) }));
+      { cols: ["Date", ...shown.map((m) => m.label)], rows: ms.slice().reverse().map((x) => [md(x.date), ...shown.map((m) => x[m.key] ?? "—")]) }));
   }
   body.appendChild(el("a", { class: "btn outline full", href: "#body" }, ms.length ? "Measurements and progress photos" : "Start measurements and progress photos"));
   if (!body.querySelector(".chart-card") && !wSum && !ms.length) body.insertBefore(emptyState("Weigh-ins from Apple Health (or Settings → Body weight) chart here."), body.lastChild);
@@ -380,7 +388,7 @@ function loadSection(data, ctx, rows, from, d) {
     { cols: ["Week", "Load"], rows: weeks.map((w) => [w.label, w.value]) }));
   const lr = runLoadRatio(data.acts, d, ctx.rest, ctx.max);
   if (lr) sec.appendChild(note(lr.ratio >= 1.3 ? "warn" : "info", "Spike check", `Running load over the last 7 days is ${fmtNum(lr.ratio, 2)}× your 4-week average${lr.ratio >= 1.5 ? ": high, the range where injuries cluster. Keep the next runs easy and short." : lr.ratio >= 1.3 ? ": on the high side. Don't build on it." : lr.ratio < 0.8 ? ": a lighter stretch." : ": steady."}`));
-  const race = s.raceDate || "2027-05-02";
+  const race = liftOnly() ? "" : s.raceDate || "2027-05-02";
   if (race > d) {
     const rates = personalRates(data.acts, ctx.rest, ctx.max, d, s, matchLifts(data.acts, data.sets).byAct);
     const proj = projectForm(now, addDays(d, 1), race, (day) => plannedLoad(sessionsFor(day), rates));

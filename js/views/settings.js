@@ -1,10 +1,12 @@
 // settings.js — connections (Strava, Health), training numbers, strength setup, look & feel, data.
-import { el, toast, emit, timeAgo, fmtDay, pickFile, shareOrDownload, today, confirmSheet, fmtNum } from "../util.js";
+import { el, toast, emit, timeAgo, fmtDay, pickFile, shareOrDownload, today, confirmSheet, fmtNum, DOW } from "../util.js";
 import { state, saveSettings, applyTheme, THEMES, DARK_THEMES, THEME_NAME, activePlans, savePlans } from "../store.js";
 import { refreshDerived } from "../derive.js";
 import { kv, sets as setsDB, exportAll, importAll, eraseAll, counts } from "../db.js";
 import * as strava from "../strava.js";
-import { resetPlanCache } from "../plans/run-plan.js";
+import { resetPlanCache, PLAN, liftWeekdays } from "../plans/run-plan.js";
+import { HYPERTROPHY_PLAN_NAME, LOWER_CORE_PLAN_NAME } from "../plans/lift-plans.js";
+import { liftSetupSheet } from "./today.js";
 import { syncStrava, pasteHealth, importHealthFile, manualHealthSheet, APP_VERSION } from "../actions.js";
 import { exportCsvBackup, restoreFromFiles, describeRestore } from "../backup.js";
 import { healthDays, saveHealthValue, METRIC_LABEL, CORE_METRICS } from "../health.js";
@@ -55,6 +57,7 @@ export async function render(root) {
   root.appendChild(pageHead("Settings", "Connections, your numbers, and your data."));
   root.appendChild(await stravaSection(root));
   root.appendChild(await healthSection(root));
+  root.appendChild(programSection(root));
   root.appendChild(trainingSection());
   root.appendChild(await weatherSection(root));
   root.appendChild(strengthSection(root));
@@ -195,13 +198,57 @@ function shortcutGuide() {
       el("li", {}, "Optional: ", el("strong", {}, "Show Notification"), " “Health copied — open Workout and tap Paste”."),
       el("li", {}, "Run it once and turn on every type when Health asks. Then open Workout → Today → Paste Health. This card then lists anything that didn't come through.")),
     el("pre", { class: "code" }, lines.join("\n")),
-    el("p", { class: "muted small" }, "VO₂ max isn't in Shortcuts' list — use the VO₂ max box below. Leave out any type you don't record, with its lines. Re-importing the same days just refreshes them. ErgData's own Health logging isn't touched."));
+    el("p", { class: "muted small" }, "VO₂ max isn't in Shortcuts' list — use the VO₂ max box below. Leave out any type you don't record, with its lines. Re-importing the same days just refreshes them. ErgData's own Health logging isn't touched."),
+    el("p", { class: "muted small" }, "A ring and a watch: an Oura ring sends sleep, steps and active calories to Health but not resting HR or HRV, which come from the Apple Watch. Overlapping sleep from both is merged, not added. For steps and active calories, let one device write them (Health → your profile → Apps → Oura) so they aren't counted twice."));
+}
+
+// ── Training ───────────────────────────────────────────────────────
+// ── Program ────────────────────────────────────────────────────────
+function programSection(root) {
+  const s = state.settings, lifting = s.program === "lift";
+  const plans = activePlans(), names = Object.keys(plans);
+  const seg = (v, label) => el("button", { class: `chip ${s.program === v || (v === "run" && !lifting) ? "on" : ""}`, role: "radio", "aria-checked": String(v === "lift" ? lifting : !lifting),
+    onclick: async () => {
+      if ((v === "lift") === lifting) return;
+      if (v === "lift") { liftSetupSheet({ plan: plans[LOWER_CORE_PLAN_NAME] || !plans[s.liftPlan] ? LOWER_CORE_PLAN_NAME : s.liftPlan, onDone: () => repaint(root) }); return; }
+      // Back to the run plan: its lift days are written for the upper-body plan.
+      const patch = { program: "run" };
+      if (s.liftPlan === LOWER_CORE_PLAN_NAME && plans[HYPERTROPHY_PLAN_NAME]) patch.liftPlan = HYPERTROPHY_PLAN_NAME;
+      await saveSettings(patch); await kv.set("setup", { program: "run", at: Date.now() });
+      resetPlanCache(); emit("data"); saved(); repaint(root);
+    } }, label);
+  const card = el("div", { class: "card form" },
+    el("div", { class: "chips-row seg", role: "radiogroup", "aria-label": "Program" }, seg("run", "Run plan + lifts"), seg("lift", "Lifting only")),
+    el("p", { class: "muted small" }, lifting
+      ? "Today follows the lift plan on the days below; no runs are prescribed. Recovery comes from Apple Health (sleep, resting HR, HRV). Runs and walks count toward load if Strava is connected."
+      : `Today follows ${PLAN.name}. Its lift days start the plan chosen under Lifting.`));
+  if (lifting) {
+    const days = liftWeekdays(s);
+    const chips = el("div", { class: "chips-row day-chips", role: "group", "aria-label": "Lift days" }, DOW.map((name, i) =>
+      el("button", { class: `chip ${days.includes(i) ? "on" : ""}`, "aria-pressed": String(days.includes(i)), onclick: async () => {
+        const next = days.includes(i) ? days.filter((x) => x !== i) : [...days, i].sort((a, b) => a - b);
+        if (next.length < 2) { toast("Keep at least two lift days"); return; }
+        await saveSettings({ liftDays: next }); resetPlanCache(); emit("data"); saved(); repaint(root);
+      } }, name)));
+    const startIn = el("input", { class: "text-input", type: "date", value: s.programStart || today(), onchange: async (e) => {
+      if (!e.target.value) { e.target.value = s.programStart || today(); return; }
+      await saveSettings({ programStart: e.target.value }); resetPlanCache(); emit("data"); saved();
+    } });
+    card.appendChild(field("Lift plan", select("liftPlan", names.map((n) => [n, n]), () => { resetPlanCache(); emit("data"); repaint(root); }), "Its days run in order on the days you lift."));
+    card.appendChild(el("p", { class: "sub-label" }, "Lift days"));
+    card.appendChild(chips);
+    card.appendChild(field("Started", startIn, "Week 1 is the week this date falls in: two sets while you find your weights. Every fourth week after it is a two-set down week."));
+  }
+  const sec = section("Program", card);
+  sec.id = "program";
+  return sec;
 }
 
 // ── Training ───────────────────────────────────────────────────────
 function trainingSection() {
-  return section("Run numbers", el("div", { class: "card form" },
-    el("p", { class: "muted small" }, "These drive the coach's targets, the zone charts and every run grade."),
+  const lifting = state.settings.program === "lift";
+  return section(lifting ? "Heart rate" : "Run numbers", el("div", { class: "card form" },
+    el("p", { class: "muted small" }, lifting ? "Max HR sets the strain and load numbers; the rest grade any runs you record." : "These drive the coach's targets, the zone charts and every run grade."),
     el("div", { class: "grid2" },
       field("Easy cap (bpm)", num("easyCap", { min: 110, max: 190 })),
       field("Max HR", num("maxHR", { min: 150, max: 220 })),
@@ -209,8 +256,8 @@ function trainingSection() {
       field("Threshold high", num("thrHi", { min: 120, max: 210 })),
       field("5K effort low", num("k5Lo", { min: 120, max: 210 })),
       field("5K effort high", num("k5Hi", { min: 120, max: 215 }))),
-    el("h4", {}, "Goal race"),
-    el("div", { class: "grid2" },
+    lifting ? null : el("h4", {}, "Goal race"),
+    lifting ? null : el("div", { class: "grid2" },
       field("Race", text("raceName")),
       field("Date", el("input", { class: "text-input", type: "date", value: state.settings.raceDate, onchange: async (e) => { await saveSettings({ raceDate: e.target.value }); saved(); } })),
       field("Distance (km)", num("raceKm", { decimal: true, min: 1, max: 50, step: 0.1 })),
@@ -258,14 +305,15 @@ async function weatherSection(root) {
 
 // ── Strength ───────────────────────────────────────────────────────
 function strengthSection(root) {
+  const lifting = state.settings.program === "lift";
   const plans = activePlans();
   const names = Object.keys(plans);
   const planName = plans[state.settings.liftPlan] ? state.settings.liftPlan : names[0];
   const days = Object.keys(plans[planName] || {});
   const dayOpts = days.map((d) => [d, d]);
   return section("Lifting", el("div", { class: "card form" },
-    names.length ? field("Plan the run schedule uses", select("liftPlan", names.map((n) => [n, n]), () => repaint(root)), "Lift A / Lift B in the run plan start these days.") : el("p", { class: "muted" }, "No plans yet."),
-    days.length ? el("div", { class: "grid3" },
+    lifting ? null : names.length ? field("Plan the run schedule uses", select("liftPlan", names.map((n) => [n, n]), () => repaint(root)), "Lift A / Lift B in the run plan start these days.") : el("p", { class: "muted" }, "No plans yet."),
+    !lifting && days.length ? el("div", { class: "grid3" },
       field("Lift A", select("liftDayA", dayOpts)), field("Lift B", select("liftDayB", dayOpts)), field("Extra", select("liftDayC", dayOpts))) : null,
     el("div", { class: "grid2" },
       field("Weight step (lb)", select("weightIncrement", [[2.5, "2.5"], [5, "5"], [10, "10"]])),

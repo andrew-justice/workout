@@ -4,10 +4,10 @@
 import { el, today, addDays, weekStart, weekday, DOW, fmtShort, fmtDay, fmtNum, round, mean, sum, mi, pace, paceFromSpeed, signed, compact, toast, emit } from "../util.js";
 import { state } from "../store.js";
 import { loadAll, streamsFor } from "../data.js";
-import { sessionsFor, weekFor, phaseFor, plannedRunMinutes } from "../plans/run-plan.js";
+import { sessionsFor, weekFor, phaseFor, plannedRunMinutes, liftOnly } from "../plans/run-plan.js";
 import { completion, isRun, analyzeRun, workingSets, muscleSets, liftTotals } from "../analytics.js";
 import { trainingContext, recoveryScore, formLabel, ergSessions, bodyWeights } from "../insights.js";
-import { FOCUS_GROUPS, GROUP_LABEL } from "../library.js";
+import { focusGroups, GROUP_LABEL } from "../library.js";
 import { MEASURES } from "./body.js";
 import { pageHead, section, statTile, statusChip, gradeChip, icon, KIND_ICON } from "./common.js";
 import { suggestAdjustments, adjustWeek, skipAdjustment } from "../plans/adapt.js";
@@ -72,7 +72,7 @@ export async function render(root, { week } = {}) {
   root.appendChild(section("Plan",
     el("div", { class: "tiles three" },
       statTile("Sessions", `${done}/${due.length}`, extras ? `+${extras} optional` : current ? "due so far" : "done"),
-      statTile("Key runs", count(isKeyRun), "quality and long"),
+      liftOnly() ? statTile("PRs", String(workingSets(data.sets).filter((x) => x.pr && x.date >= mon && x.date <= sun).length), "this week") : statTile("Key runs", count(isKeyRun), "quality and long"),
       statTile("Lifts", count((x) => x.se.kind === "lift"), "sessions")),
     core.length ? el("div", { class: "card list review-plan" }, core.map((x) => {
       const [lvl, label] = STATUS[x.st];
@@ -123,7 +123,7 @@ export async function render(root, { week } = {}) {
       el("span", { class: "pr-badge" }, x.prKind === "reps" ? "REP PR" : "PR"),
       el("span", { class: "grow" }, el("strong", {}, x.exercise), el("span", { class: "muted small block" }, `${fmtNum(+x.weight)} × ${x.reps} · ${DOW[weekday(x.date)]}`))))));
     const m = muscleSets(data.sets, mon, sun);
-    const low = FOCUS_GROUPS.filter((g) => m[g] < s.muscleTargetLo);
+    const low = focusGroups().filter((g) => m[g] < s.muscleTargetLo);
     if (low.length && !current) lift.appendChild(el("p", { class: "small" }, `Under ${s.muscleTargetLo} hard sets: ${low.map((g) => `${GROUP_LABEL[g]} ${fmtNum(m[g], m[g] % 1 ? 1 : 0)}`).join(", ")}.${w?.down ? " Expected in a down week." : ""}`));
   } else lift.appendChild(el("p", { class: "muted small" }, "No lifts logged that week."));
   root.appendChild(lift);

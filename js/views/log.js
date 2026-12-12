@@ -3,7 +3,7 @@ import { el, today, addDays, fmtLong, fmtDay, mi, fmtDur, pace, paceFromSpeed, f
 import { state } from "../store.js";
 import { sets as setsDB } from "../db.js";
 import { loadAll, setCheck, streamsFor } from "../data.js";
-import { categorize, analyzeRun, isRun, workingSets, completion, e1rm } from "../analytics.js";
+import { categorize, analyzeRun, isRun, workingSets, completion, e1rm, setVolume } from "../analytics.js";
 import { sessionsFor } from "../plans/run-plan.js";
 import { isWarmup, canon } from "../library.js";
 import { pageHead, icon, gradeChip, statusChip, emptyState, backLink, KIND_ICON, KIND_CAT, section } from "./common.js";
@@ -70,7 +70,7 @@ function statCols(cols) {
 function itemRow(it) {
   const s = state.settings;
   if (it.type === "lift") {
-    const vol = it.sets.reduce((a, x) => a + (+x.weight || 0) * (+x.reps || 0), 0);
+    const vol = it.sets.reduce((a, x) => a + setVolume(x), 0);
     const prs = it.sets.filter((x) => x.pr).length;
     const exs = [...new Set(it.sets.map((x) => x.exercise))];
     const w = it.watch;

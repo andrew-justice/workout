@@ -7,7 +7,7 @@
 import { el, clear, today, addDays, weekday, fmtShort, fmtDay, fmtDur, fmtNum, round, signed, sheet, confirmSheet, toast, emit, DOW, daysBetween, parseDate } from "../util.js";
 import { state, activePlans } from "../store.js";
 import { loadAll, streamsFor } from "../data.js";
-import { sessionsFor, weekFor } from "../plans/run-plan.js";
+import { sessionsFor, weekFor, liftOnly } from "../plans/run-plan.js";
 import { recentBests, projectRace } from "../analytics.js";
 import { trainingContext, personalRates, plannedLoad, projectForm, matchLifts, weeklyMean } from "../insights.js";
 import { fitModel, history, whatIfs, bestTaper, STD } from "../model.js";
@@ -115,18 +115,19 @@ export async function render(root) {
   const ctx = trainingContext(data, s, d, 120);
   const fc = await cachedForecast();
   root.appendChild(pageHead("Lab", "What only your own data can show: when to go for a PR, how your fitness responds to training, and what works for you."));
-  root.appendChild(el("div", { class: "chips-row jump" }, [["pr", "PR window"], ["experiments", "Experiments"], ["model", "Your model"], ["whatif", "What if"], ["crossover", "Lifting ↔ running"]].map(([id, label]) =>
+  const lifting = liftOnly();
+  root.appendChild(el("div", { class: "chips-row jump" }, [["pr", "PR window"], ["experiments", "Experiments"], ["model", "Your model"], lifting ? null : ["whatif", "What if"], ["crossover", "Lifting ↔ running"]].filter(Boolean).map(([id, label]) =>
     el("button", { class: "chip small", onclick: () => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }) }, label))));
 
   const rates = personalRates(data.acts, ctx.rest, ctx.max, d, s, matchLifts(data.acts, data.sets).byAct);
   root.appendChild(prSection(data, ctx, d, fc, rates));
   const lc = labCtx(data, ctx, d);
   root.appendChild(await experimentsSection(lc, d));
-  const race = s.raceDate || "2027-05-02";
+  const race = lifting ? "" : s.raceDate || "2027-05-02";
   const marks = L.runMarks(data.acts, s).map((x) => ({ date: x.date, y: x.ef }));
   const m = fitModel(ctx.loads, marks);
   root.appendChild(modelSection(m, marks, ctx, d, race, rates));
-  root.appendChild(whatIfSection(data, m, ctx, d, race, rates));
+  if (!lifting) root.appendChild(whatIfSection(data, m, ctx, d, race, rates));
   root.appendChild(await crossoverSection(data, ctx, lc, d));
 }
 

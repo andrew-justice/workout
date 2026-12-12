@@ -2,8 +2,8 @@
 import { el, clear, toast, haptic, today, uid, fmtNum, sheet, confirmSheet, debounce, emit, weekStart, fmtDur, daysBetween } from "../util.js";
 import { state, activePlans, saveActiveSession } from "../store.js";
 import { sets as setsDB, kv } from "../db.js";
-import { canon, isWarmup, libraryList, FOCUS_GROUPS, GROUP_LABEL } from "../library.js";
-import { exerciseHistory, nextTarget, computeBests, prKind, e1rm, muscleSets, liftInsights, readiness } from "../analytics.js";
+import { canon, isWarmup, libraryList, focusGroups, GROUP_LABEL } from "../library.js";
+import { exerciseHistory, nextTarget, computeBests, prKind, e1rm, muscleSets, liftInsights, readiness, setVolume } from "../analytics.js";
 import { equipFor, stepFor } from "../equipment.js";
 import { parseRepRange } from "../plans/lift-plans.js";
 import { startRest, stopRest } from "../rest.js";
@@ -42,7 +42,8 @@ const superTag = (notes) => (String(notes || "").match(/^([A-D][1-3])\b/) || [])
 function weightStr(tgt, it) {
   const w = tgt?.weight !== undefined && tgt?.weight !== "" ? tgt.weight : it.targetWeight;
   const n = parseFloat(w);
-  return isFinite(n) ? String(n) : "";
+  // Body-weight moves keep their "BW" placeholder rather than a 0.
+  return isFinite(n) && !(n === 0 && /^bw$/i.test(String(it.targetWeight || "").trim())) ? String(n) : "";
 }
 const blankSet = (weight) => ({ reps: "", weight, rpe: state.settings.defaultRPE || "", done: false, dbId: null, pr: null });
 
@@ -111,7 +112,7 @@ export async function render(root) {
   if (!history.size) await loadHistory();
   const done = s.exercises.reduce((a, e) => a + e.sets.filter((x) => x.done).length, 0);
   const total = s.exercises.reduce((a, e) => a + (e.warm ? 0 : e.sets.length), 0);
-  const vol = s.exercises.reduce((a, e) => a + e.sets.filter((x) => x.done).reduce((b, x) => b + (+x.weight || 0) * (+x.reps || 0), 0), 0);
+  const vol = s.exercises.reduce((a, e) => a + e.sets.filter((x) => x.done).reduce((b, x) => b + setVolume(x, e.exercise), 0), 0);
   const clock = el("span", { class: "mono" }, fmtDur((Date.now() - s.startedAt) / 1000));
   clearInterval(tickTimer);
   tickTimer = setInterval(() => { if (!document.body.contains(clock)) return clearInterval(tickTimer); clock.textContent = fmtDur((Date.now() - s.startedAt) / 1000); }, 1000);
@@ -329,7 +330,7 @@ async function finish() {
   const wk = muscleSets(all, weekStart(s.date), s.date);
   const prs = doneSets.filter((x) => x.pr);
   const dur = (Date.now() - s.startedAt) / 1000;
-  const vol = doneSets.reduce((a, x) => a + (+x.weight || 0) * (+x.reps || 0), 0);
+  const vol = doneSets.reduce((a, x) => a + setVolume(x), 0);
   const body = el("div", {},
     el("div", { class: "tiles three" },
       el("div", { class: "tile" }, el("div", { class: "tile-label" }, "Time"), el("div", { class: "tile-value" }, fmtDur(dur))),
@@ -337,7 +338,7 @@ async function finish() {
       el("div", { class: "tile" }, el("div", { class: "tile-label" }, "Volume"), el("div", { class: "tile-value" }, `${fmtNum(vol)}`))),
     prs.length ? el("div", { class: "pr-list" }, el("h4", {}, "PRs"), ...prs.map((x) => el("p", {}, `${x.exercise}: ${x.weight} × ${x.reps}${x.pr === "reps" ? " (rep PR)" : ""}`))) : null,
     el("h4", {}, "Sets this week"),
-    hbars({ rows: FOCUS_GROUPS.map((g) => ({ label: GROUP_LABEL[g], value: Math.round(wk[g] * 10) / 10 })), band: { lo: state.settings.muscleTargetLo, hi: state.settings.muscleTargetHi }, fmt: (v) => fmtNum(v, v % 1 ? 1 : 0) }));
+    hbars({ rows: focusGroups().map((g) => ({ label: GROUP_LABEL[g], value: Math.round(wk[g] * 10) / 10 })), band: { lo: state.settings.muscleTargetLo, hi: state.settings.muscleTargetHi }, fmt: (v) => fmtNum(v, v % 1 ? 1 : 0) }));
   // Session notes ride on the first logged set (they show in the day log and the CSV backup).
   const firstId = s.exercises.flatMap((e) => e.sets).find((x) => x.done && x.dbId)?.dbId;
   if (s.notes?.trim() && firstId) {
