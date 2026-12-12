@@ -31,6 +31,8 @@ Your logged sets, plans, settings and any open session carry over. On first laun
 
 2.6 adds the **Lower Body & Core** plan next to your plans too. Your phone keeps following the run plan; delete the new plan in Lift → Edit plans if you don't want it.
 
+2.6 also has a new icon. An iPhone keeps the icon it had when the app was added, and removing the app from the Home Screen can delete its data, so switching takes a backup first: Settings → Your data → **Move to a new phone** → **Save full backup** (plus Stats → Body → **Export photos** if you keep progress photos, which aren't in it). Then remove the app from the Home Screen, add it again from Safari, **Restore full backup**, and reconnect Strava. Keeping the old icon is fine too; nothing else depends on it.
+
 ## 1b. Set up a second phone (lifting only)
 
 Same app, same link: each phone keeps its own data, so nothing logged on one shows on the other.
@@ -216,6 +218,7 @@ The old Python sync tools and the workbook still work, but the app no longer nee
 - **Body:** a lifting-only phone measures waist, lower belly (2 in below the navel), hips and thigh; any spot with data still shows. They're in the CSV backup. The body-weight trend reads for fat loss there (steady, fast, or "the tape tells you more") instead of for lean gain.
 - **Holds and carries** (planks, hollow hold, suitcase carry) log seconds, so they no longer count toward volume or the 6–20 rep share. **Body-weight moves** keep the BW placeholder, and their targets say to slow the lowering or pause instead of "go up to 0".
 - Each built-in plan is added once to a phone and never brought back after you delete or rename it.
+- **New icon:** a combustor ring seen end-on, with one detonation front running around it (source: `docs/icon-source.html`). Phones that already have the app keep the old icon until it's re-added (section 1).
 
 ### Fixed in 2.5.1
 

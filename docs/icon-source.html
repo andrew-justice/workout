@@ -1,0 +1,33 @@
+<!doctype html><meta charset="utf-8">
+<!-- App icon source (2.6): open in Chromium at 1024x1024 and screenshot #icon, then scale to icons/icon-512.png, icon-192.png and apple-touch-icon.png (180). -->
+<style>
+  html,body{margin:0;background:transparent}
+  .icon{position:relative;width:1024px;height:1024px;overflow:hidden;
+    background:radial-gradient(circle at 70% 30%, rgba(255,120,40,.16) 0%, rgba(255,120,40,0) 38%),
+               radial-gradient(circle at 50% 46%, #1F2631 0%, #121720 55%, #07090C 100%)}
+  .L{position:absolute;inset:0}
+  /* channel 228–348, walls 212–228 and 348–364 */
+  .chan{-webkit-mask:radial-gradient(circle, transparent 227px, #000 228.5px, #000 347.5px, transparent 349px);mask:radial-gradient(circle, transparent 227px, #000 228.5px, #000 347.5px, transparent 349px)}
+  .wallO{-webkit-mask:radial-gradient(circle, transparent 347px, #000 348.5px, #000 359px, transparent 360.5px);mask:radial-gradient(circle, transparent 347px, #000 348.5px, #000 359px, transparent 360.5px)}
+  .wallI{-webkit-mask:radial-gradient(circle, transparent 215.5px, #000 217px, #000 227.5px, transparent 229px);mask:radial-gradient(circle, transparent 215.5px, #000 217px, #000 227.5px, transparent 229px)}
+  .metal{background:conic-gradient(from 0deg, #8B929C 0deg, #D9DDE2 35deg, #6E747E 80deg, #3A3F47 150deg, #2B2F36 200deg, #565C66 260deg, #A8AEB7 315deg, #8B929C 360deg)}
+  .metalI{background:conic-gradient(from 180deg, #8B929C 0deg, #D9DDE2 35deg, #6E747E 80deg, #3A3F47 150deg, #2B2F36 200deg, #565C66 260deg, #A8AEB7 315deg, #8B929C 360deg)}
+  .dark{background:#0A0D12}
+  .flame{background:conic-gradient(from 115deg at 50% 50%,
+      rgba(90,14,6,0) 0deg, rgba(122,18,6,.45) 70deg, rgba(178,40,10,.80) 135deg,
+      #E04A16 195deg, #FF7A1A 240deg, #FFB23A 268deg, #FFE08A 284deg, #FFFBEA 294.4deg,
+      rgba(255,251,234,0) 295deg, rgba(0,0,0,0) 360deg)}
+  .tube{background:radial-gradient(circle, rgba(0,0,0,.55) 228px, rgba(0,0,0,0) 262px, rgba(0,0,0,0) 312px, rgba(0,0,0,.55) 348px);mix-blend-mode:multiply}
+  .bloom{filter:blur(30px);opacity:.9;mix-blend-mode:screen}
+  .spark{position:absolute;left:0;top:0;width:1024px;height:1024px;mix-blend-mode:screen;
+     background:radial-gradient(circle at 731.6px 325.7px, rgba(255,252,240,1) 0px, rgba(255,232,170,.75) 26px, rgba(255,160,60,.35) 70px, rgba(255,120,40,0) 150px)}
+</style>
+<div class="icon" id="icon">
+  <div class="L dark chan"></div>
+  <div class="L flame chan"></div>
+  <div class="L tube chan"></div>
+  <div class="L metal wallO"></div>
+  <div class="L metalI wallI"></div>
+  <div class="L bloom"><div class="L flame chan"></div></div>
+  <div class="spark"></div>
+</div>
