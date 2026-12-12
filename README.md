@@ -11,9 +11,10 @@ A home-screen web app for training: a lifting log with progression targets, a vo
 - **Lab** — a PR window that names the lift or time trial to go for, training experiments that alternate A and B for a fair test, a fitness model fitted to your own runs (with your best taper), what-ifs played forward to race day, how lifting and running affect each other, and heart rate set by set
 - **Body** — measurements and progress photos with a side-by-side compare
 - **Log** — everything, by day, with Strava-style stats and each route's shape; a lift the watch also recorded counts once
+- **Lifting only** — a phone can follow a lift plan on chosen weekdays with no run plan; the built-in Lower Body & Core plan (four ~30-minute days) tracks glutes, quads, hamstrings and core, and Body tracks waist, lower belly, hips and thigh
 - An Apple Health–style look (SF Pro, large titles, category-colored cards, frosted bars) in 13 themes (8 dark), or Auto to follow the iPhone's Dark Mode
 
-Setup (Strava connection, the Apple Health shortcut, backups): [docs/SETUP.md](docs/SETUP.md).
+Setup (Strava connection, the Apple Health shortcut, a second phone, backups): [docs/SETUP.md](docs/SETUP.md).
 
 No build step — plain HTML, CSS and ES modules. Tests: `npm i playwright && node tests/run.mjs`.
 

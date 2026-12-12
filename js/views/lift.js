@@ -5,21 +5,22 @@ import { state, activePlans } from "../store.js";
 import { loadAll } from "../data.js";
 import { sessionsFor } from "../plans/run-plan.js";
 import { muscleSets, plannedMuscleSets, liftSessions, workingSets } from "../analytics.js";
-import { FOCUS_GROUPS, GROUP_LABEL, isWarmup } from "../library.js";
+import { focusGroups, GROUP_LABEL, isWarmup } from "../library.js";
+import { PLAN_META } from "../plans/lift-plans.js";
 import { hbars } from "../charts.js";
 import { muscleMap } from "../musclemap.js";
 import { pageHead, section, icon, emptyState } from "./common.js";
 import { startSession } from "./session.js";
 
-/** Resolve the plan's "Lift A/B" to the configured plan + day. */
+/** Resolve the plan's "Lift A/B/C/D…" to the configured plan + day (a day picked in Settings, else the plan's own order). */
 export function liftTarget(letter) {
   const plans = activePlans();
   const s = state.settings;
   let plan = plans[s.liftPlan] ? s.liftPlan : Object.keys(plans)[0];
   if (!plan) return null;
-  const want = letter === "A" ? s.liftDayA : letter === "B" ? s.liftDayB : s.liftDayC;
+  const want = s[`liftDay${letter}`];
   const days = Object.keys(plans[plan] || {});
-  const day = days.includes(want) ? want : days[letter === "A" ? 0 : letter === "B" ? 1 : 2] || days[0];
+  const day = days.includes(want) ? want : days[Math.max(0, String(letter || "A").charCodeAt(0) - 65)] || days[0];
   return day ? { plan, day, items: plans[plan][day] } : null;
 }
 
@@ -39,7 +40,7 @@ export function nextPlannedLift(data) {
 export async function render(root) {
   const data = await loadAll();
   const s = state.settings;
-  root.appendChild(pageHead("Lift", "Bigger shoulders, back, chest and arms — two sessions a week, plus an optional pump."));
+  root.appendChild(pageHead("Lift", PLAN_META[s.liftPlan]?.blurb || "Your plan's sessions, any day's workout, and this week's sets per muscle."));
 
   if (state.activeSession) {
     const a = state.activeSession;
@@ -55,7 +56,7 @@ export async function render(root) {
     const items = target.items.filter((it) => !isWarmup(it.exercise));
     root.appendChild(el("section", { class: "card up-next" },
       el("div", { class: "eyebrow" }, next.date === today() ? "Today" : `Up next · ${fmtDay(next.date)}`),
-      el("div", { class: "card-title" }, `${session.title.split(" · ")[0]} · ${target.day}`),
+      el("div", { class: "card-title" }, target.day.startsWith(session.title.split(" · ")[0]) ? target.day : `${session.title.split(" · ")[0]} · ${target.day}`),
       el("p", { class: "muted small" }, `~${session.mins} min${session.down ? " · down week" : session.sets === 2 ? " · 2-set week" : ""}`),
       el("ol", { class: "ex-preview" }, items.map((it) => el("li", {}, el("span", {}, it.exercise), el("span", { class: "muted mono" }, `${Math.min(parseInt(it.targetSets, 10) || session.sets, session.sets)}×${it.targetReps}`)))),
       el("button", { class: "btn accent full", onclick: () => startSession(target.plan, target.day, { setsOverride: session.sets, planSessionId: session.id }) }, "Start")));
@@ -84,7 +85,7 @@ export async function render(root) {
   root.appendChild(section("Sets this week",
     el("p", { class: "muted small" }, `Hard sets per muscle (Mon–Sun). Target band ${s.muscleTargetLo}–${s.muscleTargetHi}.${Object.keys(add).length ? " Lighter bar = next session." : ""}`),
     el("div", { class: "card" }, muscleMap({ sets: wk, lo: s.muscleTargetLo, hi: s.muscleTargetHi }), hbars({
-      rows: FOCUS_GROUPS.map((g) => ({ label: GROUP_LABEL[g], value: Math.round(wk[g] * 10) / 10, planned: Math.round((add[g] || 0) * 10) / 10 })),
+      rows: focusGroups().map((g) => ({ label: GROUP_LABEL[g], value: Math.round(wk[g] * 10) / 10, planned: Math.round((add[g] || 0) * 10) / 10 })),
       band: { lo: s.muscleTargetLo, hi: s.muscleTargetHi }, max: Math.max(s.muscleTargetHi + 4, 24),
       fmt: (v) => fmtNum(v, v % 1 ? 1 : 0) }))));
 

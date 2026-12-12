@@ -3,7 +3,7 @@ import { el, clear, today, addDays, fmtDay, fmtShort, relDay, weekStart, weekday
 import { state } from "../store.js";
 import { kv } from "../db.js";
 import { loadAll, setCheck, streamsFor } from "../data.js";
-import { sessionsFor, planStatus, watchRecipe, PLAN, phaseFor } from "../plans/run-plan.js";
+import { sessionsFor, planStatus, watchRecipe, PLAN, phaseFor, liftOnly } from "../plans/run-plan.js";
 import { completion, analyzeRun, isRun, recentBests, projectRace, parseHMS, readiness } from "../analytics.js";
 import { cardHead, pageHead, section, icon, statusChip, gradeChip, emptyState } from "./common.js";
 import { outlineNode } from "./coach.js";
@@ -63,7 +63,9 @@ export async function render(root) {
   const data = await loadAll();
   const s = state.settings, d = today();
   const ps = planStatus(d);
-  const sub = ps.state === "on" ? `${PLAN.name} · week ${ps.week.n} of 26 · ${ps.daysToRace} days to Bloomsday`
+  const lifting = liftOnly();
+  const sub = lifting ? "Your runs and walks. No run plan on this phone; they count toward load and recovery."
+    : ps.state === "on" ? `${PLAN.name} · week ${ps.week.n} of 26 · ${ps.daysToRace} days to Bloomsday`
     : ps.state === "before" ? `${PLAN.name} starts in ${ps.daysToStart} days` : "Plan complete";
   root.appendChild(pageHead("Run", sub));
 
@@ -74,12 +76,12 @@ export async function render(root) {
       el("span", { class: "btn accent" }, "Resume")));
   }
 
-  const nx = nextRun(data);
+  const nx = lifting ? null : nextRun(data);
   if (nx) root.appendChild(briefCard(nx.session, nx.date, data));
-  else root.appendChild(emptyState("No runs prescribed in the next two weeks."));
+  else if (!lifting) root.appendChild(emptyState("No runs prescribed in the next two weeks."));
 
   // This week's runs
-  if (ps.state === "on") {
+  if (ps.state === "on" && !lifting) {
     const mon = weekStart(d);
     const weekRunIds = [];
     for (let i = 0; i < 7; i++) for (const a of (data.actsByDate.get(addDays(mon, i)) || []).filter(isRun)) weekRunIds.push(a.id);
@@ -107,7 +109,7 @@ export async function render(root) {
   }
 
   // Bloomsday projection
-  root.appendChild(projectionCard(data));
+  if (!lifting) root.appendChild(projectionCard(data));
 
   // Recent runs
   const runs = data.acts.filter(isRun).slice(0, 12);
@@ -119,8 +121,8 @@ export async function render(root) {
         el("span", { class: "grow" }, el("strong", {}, a.name),
           el("span", { class: "muted small block" }, `${relDay(a.date)} · ${mi(a.distance).toFixed(2)} mi · ${fmtDur(a.moving)} · ${pace(paceFromSpeed(a.avgSpeed))}/mi${a.avgHr ? ` · ${Math.round(a.avgHr)} bpm` : ""}`)),
         gradeChip(v.grade), icon("chev"));
-    })) : emptyState(data.strava?.refreshToken ? "No runs synced yet." : "Connect Strava to pull in your runs.",
-      data.strava?.refreshToken ? null : el("a", { class: "btn accent", href: "#settings" }, "Connect Strava"))));
+    })) : emptyState(data.strava?.refreshToken ? "No runs synced yet." : lifting ? "Runs and walks show here if you connect Strava (optional: Settings → Strava)." : "Connect Strava to pull in your runs.",
+      data.strava?.refreshToken || lifting ? null : el("a", { class: "btn accent", href: "#settings" }, "Connect Strava"))));
   if (runs.length) root.appendChild(el("p", { class: "powered" }, "Activity data powered by Strava"));
 }
 

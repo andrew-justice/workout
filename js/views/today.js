@@ -1,10 +1,11 @@
 // today.js — the daily screen: readiness, today's sessions, the week, last run, coach notes, data pipes.
 import { el, clear, today, fmtLong, addDays, weekStart, DOW, relDay, mi, fmtDur, pace, paceFromSpeed, sheet, emit, signed, fmtDay, parseDate, daysBetween, weekday, round, toast, timeAgo, fmtNum } from "../util.js";
-import { state } from "../store.js";
+import { state, saveSettings, activePlans, savePlans } from "../store.js";
 import { kv } from "../db.js";
 import { loadAll, setCheck, streamsFor } from "../data.js";
-import { sessionsFor, planStatus, plannedRunMinutes, PLAN, weekFor } from "../plans/run-plan.js";
-import { readiness, completion, analyzeRun, coachNotes, weekly, isRun, liftInsights } from "../analytics.js";
+import { sessionsFor, planStatus, plannedRunMinutes, PLAN, weekFor, liftOnly, programName, suggestedStart, resetPlanCache } from "../plans/run-plan.js";
+import { BUILT_IN_PLANS, LOWER_CORE_PLAN_NAME } from "../plans/lift-plans.js";
+import { readiness, completion, analyzeRun, coachNotes, weekly, isRun, liftInsights, liftTotals } from "../analytics.js";
 import { section, icon, statusChip, gradeChip, statTile, KIND_ICON, KIND_CAT, emptyState, cardHead, ring } from "./common.js";
 import { recoveryScore, trainingContext, runLoadRatio, strainOf, strainTarget, personalRates, plannedLoad, matchLifts } from "../insights.js";
 import { sleepNights, bedtimePlan, clockText } from "../sleep.js";
@@ -32,8 +33,9 @@ export async function render(root) {
   root.appendChild(el("div", { class: "page-head" },
     el("div", { class: "eyebrow" }, fmtLong(d)),
     el("h1", { class: "page-title" }, ps.state === "on" ? `Week ${ps.week.n}` : "Today"),
-    el("p", { class: "page-sub" }, ps.state === "on" ? `${ps.phase?.name || ""} · ${ps.daysToRace} days to Bloomsday${ps.week.down ? " · down week" : ""}${{ ease: " · eased week", repeat: " · repeat week", longer: " · long run +5" }[ps.week.adjusted?.type] || ""}`
-      : ps.state === "before" ? `${PLAN.name} starts in ${ps.daysToStart} days` : "Plan complete — pick the next goal")));
+    el("p", { class: "page-sub" }, headSub(ps))));
+  // A brand-new phone: which program it follows (2.6).
+  if (!(await kv.get("setup"))) root.appendChild(setupCard());
 
   // Active things first
   if (state.activeSession) {
@@ -74,7 +76,10 @@ export async function render(root) {
     if (se.kind === "run" || se.kind === "race") { list.appendChild(briefCard(se, d, data, { compact: true })); continue; }
     list.appendChild(sessionCard(se, completion(se, dayActs, daySets, data.checks), rd));
   }
-  if (!sess.length) list.appendChild(emptyState(ps.state === "on" ? "Nothing prescribed today." : "No plan for today."));
+  if (!sess.length) list.appendChild(liftOnly()
+    ? emptyState(ps.state === "before" ? `${programName()} starts ${ps.daysToStart === 1 ? "tomorrow" : fmtDay(addDays(d, ps.daysToStart))}. Want a head start? Any day of the plan is ready in Lift.` : "No lift today. A walk or an easy run still counts toward your week.",
+      el("a", { class: "btn outline", href: "#lift" }, ps.state === "before" ? "Open Lift" : "Lift anyway"))
+    : emptyState(ps.state === "on" ? "Nothing prescribed today." : "No plan for today."));
   root.appendChild(section("Today", list));
   for (const e of (await getExperiments()).filter((x) => isActive(x, d))) { const c = experimentCard(e, d); if (c) root.appendChild(c); }
   root.appendChild(journalCard(await getJournal(), d));
@@ -93,7 +98,7 @@ export async function render(root) {
   }
 
   root.appendChild(weekStrip(data, d));
-  if (ps.state === "on") root.appendChild(weekTiles(data, d));
+  if (ps.state === "on") root.appendChild(liftOnly() ? liftWeekTiles(data, d) : weekTiles(data, d));
 
   // Last run
   const last = data.acts.find(isRun);
@@ -124,8 +129,8 @@ export async function render(root) {
   for (const n of liftInsights(data.sets, d).filter((x) => x.key && x.kind === "warn").slice(0, 1)) notes.push({ kind: "warn", tag: n.tag, text: n.text, href: `#stats/ex/${enc(n.key)}` });
   // Measurements: on the plan's "weight + waist" days, or when it's been five weeks.
   const lastM = data.measurements.at(-1);
-  if (sess.some((x) => /waist/i.test(x.detail || ""))) notes.push({ kind: "info", tag: "Body", text: "Measurement day: weight and waist, plus shoulders, chest and arm while the tape's out.", href: "#body" });
-  else if (lastM && daysBetween(lastM.date, d) >= 35) notes.push({ kind: "info", tag: "Body", text: `${daysBetween(lastM.date, d)} days since your last measurements. Two minutes with the tape shows whether the size is coming.`, href: "#body" });
+  if (sess.some((x) => /waist/i.test(x.detail || ""))) notes.push({ kind: "info", tag: "Body", text: liftOnly() ? "Measurement day: waist, lower belly, hips and thigh. Same spots, first thing in the morning." : "Measurement day: weight and waist, plus shoulders, chest and arm while the tape's out.", href: "#body" });
+  else if (lastM && daysBetween(lastM.date, d) >= 35) notes.push({ kind: "info", tag: "Body", text: `${daysBetween(lastM.date, d)} days since your last measurements. Two minutes with the tape shows ${liftOnly() ? "what the scale can't" : "whether the size is coming"}.`, href: "#body" });
   if (notes.length) {
     root.appendChild(section("Coach", el("div", { class: "notes" }, notes.map((n) =>
       el(n.href ? "a" : "div", { class: `note note-${n.kind}`, ...(n.href ? { href: n.href } : {}) }, icon(n.kind === "warn" ? "alert" : n.kind === "up" ? "check" : "info"),
@@ -133,6 +138,78 @@ export async function render(root) {
   }
 
   root.appendChild(await pipesRow(data));
+}
+
+function headSub(ps) {
+  const adj = { ease: " · eased week", repeat: " · repeat week", longer: " · long run +5" }[ps.week?.adjusted?.type] || "";
+  if (ps.program === "lift") {
+    if (ps.state === "before") return `${programName()} starts ${ps.daysToStart === 1 ? "tomorrow" : `in ${ps.daysToStart} days`}`;
+    return `${programName()}${ps.week?.down ? " · down week" : ""}${adj}`;
+  }
+  return ps.state === "on" ? `${ps.phase?.name || ""} · ${ps.daysToRace} days to Bloomsday${ps.week.down ? " · down week" : ""}${adj}`
+    : ps.state === "before" ? `${PLAN.name} starts in ${ps.daysToStart} days` : "Plan complete — pick the next goal";
+}
+
+// ── first run: what this phone follows ───────────────────────────────
+function setupCard() {
+  const opt = (cat, ic, title, sub, onclick) => el("button", { class: `row-btn setup-opt c-${cat}`, onclick },
+    icon(ic, "kind-ico"), el("span", { class: "grow" }, el("strong", {}, title), el("span", { class: "muted small block" }, sub)), icon("chev"));
+  return el("section", { class: "card setup-card" },
+    cardHead("lift", "Set up this phone"),
+    el("h3", { class: "card-title" }, "Which program should Today follow?"),
+    el("p", { class: "muted small" }, "You can switch any time in Settings → Program. Everything you log counts either way."),
+    el("div", { class: "stack" },
+      opt("lift", "lift", "Lower body & core", "Four lifts a week, about 30 minutes each: glutes, legs and core with the home-gym dumbbells, barbell and bench. No run plan.", liftSetupSheet),
+      opt("run", "run", "Bloomsday run plan + upper body", "Husky to Bloomsday 12K: four to five runs a week and two upper-body lifts.", async () => {
+        await kv.set("setup", { program: "run", at: Date.now() });
+        await saveSettings({ program: "run" }); resetPlanCache(); emit("data");
+      })));
+}
+
+/** Pick the lift days, then start the lower body & core plan (this week if enough of it is left, else Monday). */
+export function liftSetupSheet({ plan = LOWER_CORE_PLAN_NAME, onDone = null } = {}) {
+  let days = liftOnly() && Array.isArray(state.settings.liftDays) ? [...state.settings.liftDays] : [0, 1, 3, 4];
+  const startTxt = el("p", { class: "small" });
+  const chips = el("div", { class: "chips-row day-chips", role: "group", "aria-label": "Lift days" });
+  const draw = () => {
+    clear(chips);
+    DOW.forEach((name, i) => chips.appendChild(el("button", { class: `chip ${days.includes(i) ? "on" : ""}`, "aria-pressed": String(days.includes(i)),
+      onclick: () => { days = days.includes(i) ? days.filter((x) => x !== i) : [...days, i].sort((a, b) => a - b); draw(); } }, name)));
+    const st = suggestedStart(days);
+    const n = Object.keys(activePlans()[plan] || BUILT_IN_PLANS[plan] || {}).length;
+    startTxt.textContent = days.length < 2 ? "Pick at least two days." : `${days.length} days a week. Starts ${st === today() ? "today" : fmtDay(st)}.${n && days.length !== n ? ` The plan has ${n} days, so they rotate week to week.` : ""}`;
+  };
+  draw();
+  sheet(plan === LOWER_CORE_PLAN_NAME ? "Lower body & core" : plan, el("div", { class: "stack" },
+    el("p", {}, "Which days will you lift?"),
+    chips,
+    plan === LOWER_CORE_PLAN_NAME ? el("p", { class: "muted small" }, "Four days is the plan. Back-to-back days are fine: each day leads with different muscles.") : null,
+    startTxt), {
+    actions: [
+      { label: "Cancel", kind: "ghost" },
+      { label: "Start the plan", kind: "accent", onClick: async () => {
+        if (days.length < 2) { toast("Pick at least two days"); return true; }
+        if (!activePlans()[plan] && BUILT_IN_PLANS[plan]) { state.planEdits = { ...(state.planEdits || {}), [plan]: structuredClone(BUILT_IN_PLANS[plan]) }; await savePlans(); }
+        await saveSettings({ program: "lift", liftPlan: plan, liftDays: [...days], programStart: suggestedStart(days) });
+        await kv.set("setup", { program: "lift", at: Date.now() });
+        resetPlanCache();
+        toast(`${plan}: ${suggestedStart(days) === today() ? "starts today" : `starts ${fmtDay(suggestedStart(days))}`}`, 2500);
+        emit("data"); onDone?.();
+      } },
+    ],
+  });
+}
+
+function liftWeekTiles(data, d) {
+  const mon = weekStart(d);
+  const [row] = weekly(data.acts, data.sets, 1, d);
+  const plannedLifts = [0, 1, 2, 3, 4, 5, 6].reduce((n, i) => n + sessionsFor(addDays(mon, i)).filter((x) => x.kind === "lift").length, 0);
+  const tot = liftTotals(data.sets, mon, d);
+  return el("div", { class: "tiles four" },
+    statTile("Lifts", String(row.liftDays), `of ${plannedLifts}`),
+    statTile("Sets", String(tot.sets), "this week"),
+    statTile("Walks", fmtNum(row.walkMi, 1), "mi"),
+    statTile("Runs", String(row.runs), `${row.miles} mi`));
 }
 
 /** Last night's sleep score and tonight's bedtime; today's strain so far against a target set by this morning's recovery. */
@@ -350,7 +427,9 @@ async function pipesRow(data) {
   const pipe = (label, ic, st, action, onClick) => el("button", { class: `pipe ${st.ok ? "ok" : "todo"}`, onclick: onClick },
     icon(ic), el("span", { class: "pipe-text" }, el("strong", {}, label), el("span", { class: "small" }, st.text)),
     el("span", { class: "pipe-action" }, action));
+  // A lifting-only phone without Strava gets everything it needs from Apple Health: no Connect nag.
+  const strava = !liftOnly() || p.strava.ok;
   return section("Data", el("div", { class: "pipes card" },
-    pipe("Strava", "sync", p.strava, p.strava.ok ? "Sync" : "Connect", () => (p.strava.ok ? syncStrava() : (location.hash = "#settings"))),
+    strava ? pipe("Strava", "sync", p.strava, p.strava.ok ? "Sync" : "Connect", () => (p.strava.ok ? syncStrava() : (location.hash = "#settings"))) : null,
     pipe("Apple Health", "heart", p.health, "Paste", () => pasteHealth())));
 }
