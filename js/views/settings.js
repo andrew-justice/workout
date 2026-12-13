@@ -130,7 +130,7 @@ async function healthSection(root) {
   const meta = await kv.get("healthMeta");
   const vo2s = (await healthDays()).filter((d) => d.vo2 != null).reverse();
   const label = (m) => METRIC_LABEL[m] || m;
-  const missing = meta ? CORE_METRICS.filter((m) => !meta.metrics.includes(m)) : [];
+  const missing = meta ? CORE_METRICS.filter((m) => !(meta.metrics || []).includes(m)) : [];
   const sec = section("Apple Health");
   sec.id = "health";
   sec.appendChild(el("div", { class: "card" },
@@ -239,6 +239,9 @@ function programSection(root) {
     card.appendChild(chips);
     card.appendChild(field("Started", startIn, "Week 1 is the week this date falls in: two sets while you find your weights. Every fourth week after it is a two-set down week."));
   }
+  const goalIn = el("input", { class: "text-input mono narrow", type: "number", inputmode: "numeric", step: "500", min: "0", max: "40000", value: s.stepGoal ? String(s.stepGoal) : "", placeholder: "Off",
+    onchange: async (e) => { const v = Math.round(+e.target.value || 0); await saveSettings({ stepGoal: v > 0 ? Math.min(40000, v) : 0 }); emit("data"); saved(); } });
+  card.appendChild(field("Daily step goal", goalIn, "Steps come from Apple Health. Blank hides the Steps card."));
   const sec = section("Program", card);
   sec.id = "program";
   return sec;
@@ -394,7 +397,7 @@ export async function importSnapshotText(textIn) {
 }
 
 async function dataSection(root) {
-  const meta = await kv.get("backupMeta");
+  const meta = await kv.get("backupMeta"), full = await kv.get("backupFull");
   const n = await counts();
   const bw = ((await kv.get("bodyWeights")) || []).slice().sort((a, b) => b.date.localeCompare(a.date));
   const snap = state.snapshot;
@@ -406,7 +409,7 @@ async function dataSection(root) {
     el("p", { class: "small" }, `Everything lives in this app: ${fmtNum(n.sets)} sets, ${fmtNum(n.activities)} activities and ${fmtNum(n.health)} Health days on this phone. Nothing needs exporting.`),
     el("h4", {}, "CSV backup"),
     el("p", { class: "muted small" }, "Saves your lifts, activities, Health days, weigh-ins, measurements, plans, journal and experiments as CSV files that open in Excel or Numbers. Keep a copy in OneDrive now and then. Progress photos export from the Body page."),
-    el("p", { class: "small" }, meta ? `Last backup ${timeAgo(meta.at)} (${fmtNum(meta.sets)} sets).` : "No backup yet."),
+    el("p", { class: "small" }, meta ? `Last CSV backup ${timeAgo(meta.at)} (${fmtNum(meta.sets)} sets).` : "No CSV backup yet."),
     el("div", { class: "btn-row" },
       el("button", { class: "btn accent", onclick: async () => { await exportCsvBackup(); repaint(root); } }, "Export CSV backup"),
       el("button", { class: "btn outline", onclick: async () => {
@@ -450,8 +453,12 @@ async function dataSection(root) {
 
   sec.appendChild(details("Move to a new phone (full backup file)",
     el("p", { class: "muted small" }, "One .json file with everything, settings included (not your Strava keys). Restoring it on a new phone brings the app back exactly as it was."),
+    full ? el("p", { class: "small" }, `Last full backup ${timeAgo(full.at)}.`) : null,
     el("div", { class: "btn-row" },
-      el("button", { class: "btn outline", onclick: async () => { await shareOrDownload(JSON.stringify(await exportAll()), `workout_full_backup_${today()}.json`); } }, "Save full backup"),
+      el("button", { class: "btn outline", onclick: async () => {
+        await shareOrDownload(JSON.stringify(await exportAll()), `workout_full_backup_${today()}.json`);
+        await kv.set("backupFull", { at: Date.now(), sets: n.sets }); repaint(root);
+      } }, "Save full backup"),
       el("button", { class: "btn ghost", onclick: async () => {
         const f = await pickFile(".json,application/json"); if (!f) return;
         let b; try { b = JSON.parse(await f.text()); } catch { toast("That file isn't JSON"); return; }

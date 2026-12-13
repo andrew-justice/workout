@@ -363,6 +363,7 @@ function loadSection(data, ctx, rows, from, d) {
   sec.id = "load";
   const now = ctx.series.at(-1);
   if (!now || !ctx.loads.size) { sec.appendChild(emptyState("Sync Strava and log lifts to see your training load.")); return sec; }
+  if (ctx.fromEnergy) sec.appendChild(el("p", { class: "muted small" }, "No Strava on this phone: load is your logged lifts plus Apple Health's active calories above an ordinary day, so walks and runs count."));
   const first = [...ctx.loads.keys()].sort()[0];
   const per = ctx.series.filter((x) => x.date >= from && x.date >= first);
   sec.appendChild(el("div", { class: "tiles three" },

@@ -4,6 +4,7 @@
 //
 //   matchLifts        a strength workout recorded on the watch ↔ the session logged here
 //   dailyLoads / pmc  training load (Banister TRIMP) → fitness (42-day), fatigue (7-day), form
+//   energyLoads       no Strava: active calories above an ordinary day as load, so walks count (2.7)
 //   runLoadRatio      this week's running load vs the 4-week average (load spikes)
 //   recoveryScore     0–100 from HRV, resting HR, sleep and form
 //   efficiency, interval heart-rate recovery, cadence, erg sessions
@@ -109,14 +110,37 @@ export function liftSessionLoad(s) {
   return min * clamp(0.3 + 0.05 * ((s.rpe || 7.5) - 6), 0.25, 0.55);
 }
 
-/** Map date → the day's total load. A watch-recorded lift stands in for its logged twin, never both. */
-export function dailyLoads(acts, sets, rest, max) {
+/**
+ * Map date → the day's total load. A watch-recorded lift stands in for its logged twin, never both.
+ * A phone with no synced workouts at all (no Strava) also counts Apple Health's active calories (2.7).
+ */
+export function dailyLoads(acts, sets, rest, max, days = null) {
   const m = new Map();
   const add = (d, v) => m.set(d, (m.get(d) || 0) + v);
   for (const a of acts) add(a.date, actLoad(a, rest, max));
   const { sessions, byKey } = matchLifts(acts, sets);
   for (const s of sessions) if (!byKey.has(s.key)) add(s.date, liftSessionLoad(s));
+  if (!acts.length && days?.length) for (const [d, v] of energyLoads(days, new Map(m))) add(d, v);
   return m;
+}
+
+/** Load per active calorie: a walk runs ~0.35 load a minute at ~3 kcal, a run ~1.4 at ~10, a lift ~0.45 at ~3.5. */
+export const LOAD_PER_KCAL = 0.12;
+/**
+ * Walks and runs the watch saw but nothing synced: active calories above an ordinary day (the 20th
+ * percentile of the previous six weeks, or 250 kcal until there are 10 days) become load, less what
+ * that day's logged lifts already count. `lifts` maps date → lift load.
+ */
+export function energyLoads(days, lifts = new Map()) {
+  const out = new Map();
+  const e = days.filter((d) => d.energy > 0).sort((a, b) => a.date.localeCompare(b.date));
+  e.forEach((d, i) => {
+    const prev = e.slice(Math.max(0, i - 42), i).filter((x) => x.date >= addDays(d.date, -42)).map((x) => x.energy).sort((x, y) => x - y);
+    const base = prev.length >= 10 ? prev[Math.floor(prev.length * 0.2)] : 250;
+    const extra = d.energy - base - (lifts.get(d.date) || 0) / LOAD_PER_KCAL;
+    if (extra > 0) out.set(d.date, extra * LOAD_PER_KCAL);
+  });
+  return out;
 }
 
 const K = (tau) => 1 - Math.exp(-1 / tau);
@@ -184,10 +208,10 @@ export function projectForm(last, from, to, loadFor) {
 /** Load history and today's fitness/fatigue/form, for Today and Stats. */
 export function trainingContext(data, settings, date = localDate(), fromDays = 90) {
   const rest = restingBase(data.days), max = settings.maxHR || 185;
-  const loads = dailyLoads(data.acts, data.sets, rest, max);
+  const loads = dailyLoads(data.acts, data.sets, rest, max, data.days);
   const series = pmc(loads, addDays(date, -fromDays), date);
   const now = series.at(-1);
-  return { rest, max, loads, series, form: now ? now.tsb : null, ctl: now?.ctl ?? null, atl: now?.atl ?? null };
+  return { rest, max, loads, series, form: now ? now.tsb : null, ctl: now?.ctl ?? null, atl: now?.atl ?? null, fromEnergy: !data.acts.length && data.days.some((d) => d.energy > 0) };
 }
 
 /** Words for a form number. */
