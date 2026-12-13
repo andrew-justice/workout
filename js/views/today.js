@@ -1,7 +1,7 @@
 // today.js — the daily screen: readiness, today's sessions, the week, last run, coach notes, data pipes.
-import { el, clear, today, fmtLong, addDays, weekStart, DOW, relDay, mi, fmtDur, pace, paceFromSpeed, sheet, emit, signed, fmtDay, parseDate, daysBetween, weekday, round, toast, timeAgo, fmtNum } from "../util.js";
+import { el, clear, today, fmtLong, addDays, weekStart, DOW, relDay, mi, fmtDur, pace, paceFromSpeed, sheet, emit, signed, fmtDay, parseDate, daysBetween, weekday, round, toast, timeAgo, fmtNum, mean, shareOrDownload } from "../util.js";
 import { state, saveSettings, activePlans, savePlans } from "../store.js";
-import { kv } from "../db.js";
+import { kv, exportAll } from "../db.js";
 import { loadAll, setCheck, streamsFor } from "../data.js";
 import { sessionsFor, planStatus, plannedRunMinutes, PLAN, weekFor, liftOnly, programName, suggestedStart, resetPlanCache } from "../plans/run-plan.js";
 import { BUILT_IN_PLANS, LOWER_CORE_PLAN_NAME } from "../plans/lift-plans.js";
@@ -81,6 +81,8 @@ export async function render(root) {
       el("a", { class: "btn outline", href: "#lift" }, ps.state === "before" ? "Open Lift" : "Lift anyway"))
     : emptyState(ps.state === "on" ? "Nothing prescribed today." : "No plan for today."));
   root.appendChild(section("Today", list));
+  const steps = stepsCard(data, d);
+  if (steps) root.appendChild(steps);
   for (const e of (await getExperiments()).filter((x) => isActive(x, d))) { const c = experimentCard(e, d); if (c) root.appendChild(c); }
   root.appendChild(journalCard(await getJournal(), d));
 
@@ -137,7 +139,57 @@ export async function render(root) {
         el("div", {}, el("span", { class: "note-tag" }, n.tag), el("span", {}, n.text)))))));
   }
 
+  const backup = await backupCard(data);
+  if (backup) root.appendChild(backup);
   root.appendChild(await pipesRow(data));
+}
+
+// ── steps goal (2.7) ─────────────────────────────────────────────────
+/** Today's steps against the daily goal, and this week's days at goal. A lifting-only phone with steps but no goal is asked for one. */
+function stepsCard(data, d) {
+  const goal = +state.settings.stepGoal || 0;
+  const recent = data.days.some((x) => x.steps > 0 && x.date > addDays(d, -14));
+  if (!goal && !(liftOnly() && recent)) return null;
+  const card = el("section", { class: "card dials steps-card" }, cardHead("walk", "Steps", null, "steps"));
+  const pick = (g) => el("button", { class: `chip ${g === goal ? "on" : ""}`, onclick: async () => { await saveSettings({ stepGoal: g }); emit("data"); } }, fmtNum(g));
+  if (!goal) {
+    card.append(el("p", { class: "small" }, "Walks count. Pick a daily step goal and Today keeps score from your Apple Health steps."),
+      el("div", { class: "chips-row" }, [6000, 7500, 8000, 10000].map(pick)));
+    return card;
+  }
+  const row = data.days.find((x) => x.date === d && x.steps > 0);
+  const n = row?.steps || 0;
+  const mon = weekStart(d), sofar = daysBetween(mon, d) + 1;
+  const hit = data.days.filter((x) => x.date >= mon && x.date <= d && x.steps >= goal).length;
+  const last7 = data.days.filter((x) => x.date > addDays(d, -7) && x.date <= d && x.steps > 0).map((x) => x.steps);
+  const dial = (cls, p, num, label, sub) => el("div", { class: "dial" },
+    ring(p, el("span", { class: `dial-num ${num.length > 4 ? "tight" : ""}` }, num), { size: 58, w: 6, cls: `dial-ring ${cls}`, label: `${label} ${num}` }),
+    el("div", {}, el("div", { class: "dial-label" }, label), el("div", { class: "dial-sub" }, sub)));
+  card.append(el("div", { class: "dial-row" },
+      dial(n >= goal ? "steps lvl-good" : "steps", (n / goal) * 100, n >= 1000 ? `${fmtNum(n / 1000, 1)}k` : String(n), "Today", row ? `${fmtNum(n)} of ${fmtNum(goal)}${n >= goal ? " ✓" : ""}` : "None pasted yet"),
+      dial("steps", (hit / 7) * 100, `${hit}/${sofar}`, "This week", last7.length ? `days at goal · avg ${fmtNum(Math.round(mean(last7)))}` : "days at goal")),
+    el("p", { class: "muted small" }, row ? `As of the last Health paste${data.healthMeta?.at ? `, ${timeAgo(data.healthMeta.at)}` : ""}. Goal: Settings → Program.` : "Paste Health to bring in today's steps."));
+  return card;
+}
+
+// ── backup reminder (2.7) ────────────────────────────────────────────
+const BACKUP_DAYS = 30;
+/** Once a phone has something worth keeping: a nudge when the last backup is over a month old. "Later" waits a week. */
+async function backupCard(data) {
+  const full = await kv.get("backupFull"), snooze = (await kv.get("backupSnooze")) || 0;
+  const last = Math.max(full?.at || 0, data.backupMeta?.at || 0);
+  const worth = data.sets.length >= 20 || data.days.length >= 14 || data.acts.length >= 10;
+  if (!worth || Date.now() < snooze || (last && Date.now() - last < BACKUP_DAYS * 864e5)) return null;
+  return section("Backup", el("div", { class: "card backup-card" },
+    el("h3", { class: "card-title" }, last ? `Last backup ${timeAgo(last)}` : "This phone has never been backed up"),
+    el("p", { class: "small" }, "Everything lives on this phone. Removing the app from the Home Screen or switching phones starts it empty, so keep a copy: one file with all of it, saved to Files or iCloud Drive."),
+    el("div", { class: "btn-row" },
+      el("button", { class: "btn accent", onclick: async () => {
+        await shareOrDownload(JSON.stringify(await exportAll()), `workout_full_backup_${today()}.json`);
+        await kv.set("backupFull", { at: Date.now(), sets: data.sets.length });
+        toast("Backup saved"); emit("data");
+      } }, "Save backup"),
+      el("button", { class: "btn ghost", onclick: async () => { await kv.set("backupSnooze", Date.now() + 7 * 864e5); emit("data"); } }, "Later"))));
 }
 
 function headSub(ps) {
@@ -205,11 +257,14 @@ function liftWeekTiles(data, d) {
   const [row] = weekly(data.acts, data.sets, 1, d);
   const plannedLifts = [0, 1, 2, 3, 4, 5, 6].reduce((n, i) => n + sessionsFor(addDays(mon, i)).filter((x) => x.kind === "lift").length, 0);
   const tot = liftTotals(data.sets, mon, d);
+  // No Strava: walks show up as steps and active calories from Apple Health instead.
+  const wk = data.days.filter((x) => x.date >= mon && x.date <= d);
+  const avg = (k) => { const v = wk.map((x) => x[k]).filter((x) => x > 0); return v.length ? Math.round(mean(v)) : null; };
   return el("div", { class: "tiles four" },
     statTile("Lifts", String(row.liftDays), `of ${plannedLifts}`),
     statTile("Sets", String(tot.sets), "this week"),
-    statTile("Walks", fmtNum(row.walkMi, 1), "mi"),
-    statTile("Runs", String(row.runs), `${row.miles} mi`));
+    data.acts.length ? statTile("Walks", fmtNum(row.walkMi, 1), "mi") : statTile("Steps", avg("steps") != null ? fmtNum(avg("steps")) : "—", "a day"),
+    data.acts.length ? statTile("Runs", String(row.runs), `${row.miles} mi`) : statTile("Active", avg("energy") != null ? fmtNum(avg("energy")) : "—", "kcal a day"));
 }
 
 /** Last night's sleep score and tonight's bedtime; today's strain so far against a target set by this morning's recovery. */

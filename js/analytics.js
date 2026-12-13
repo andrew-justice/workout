@@ -105,7 +105,7 @@ export function nextTarget(item, history, inc = 5, { equip = null, deload = fals
   const range = parseRepRange(item.targetReps);
   const last = history.at(-1);
   const planned = item.targetWeight;
-  if (!last) return { text: planned ? `Start at ${planned} × ${item.targetReps}` : `Find a weight for ${item.targetReps}`, weight: planned || "" };
+  if (!last) return { text: /^bw$/i.test(String(planned || "").trim()) ? `Body weight × ${item.targetReps}` : planned ? `Start at ${planned} × ${item.targetReps}` : `Find a weight for ${item.targetReps}`, weight: planned || "" };
   const working = last.sets.filter((s) => +s.reps > 0);
   if (range.unit !== "reps" || range.lo == null) {
     const totalReps = sum(working.map((s) => +s.reps));

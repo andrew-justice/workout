@@ -12,6 +12,8 @@ A home-screen web app for training: a lifting log with progression targets, a vo
 - **Body** — measurements and progress photos with a side-by-side compare
 - **Log** — everything, by day, with Strava-style stats and each route's shape; a lift the watch also recorded counts once
 - **Lifting only** — a phone can follow a lift plan on chosen weekdays with no run plan; the built-in Lower Body & Core plan (four ~30-minute days) tracks glutes, quads, hamstrings and core, and Body tracks waist, lower belly, hips and thigh
+- **In the logger** — form cues and a demo link for each exercise, same-muscle swaps for the day, and harder versions of body-weight moves once they're mastered
+- **Apple Health without Strava** — active calories count as training load so walks register, plus an optional daily step goal; a monthly backup reminder
 - An Apple Health–style look (SF Pro, large titles, category-colored cards, frosted bars) in 13 themes (8 dark), or Auto to follow the iPhone's Dark Mode
 
 Setup (Strava connection, the Apple Health shortcut, a second phone, backups): [docs/SETUP.md](docs/SETUP.md).

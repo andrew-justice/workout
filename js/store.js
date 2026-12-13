@@ -32,6 +32,7 @@ export const DEFAULT_SETTINGS = {
   program: "run",
   programStart: "",       // lifting only: the day the program started (week 1 is that week)
   liftDays: [0, 1, 3, 4], // lifting only: Mon, Tue, Thu, Fri (Mon = 0)
+  stepGoal: 0,            // daily steps (from Apple Health) for the Today ring; 0 = off
   // strength
   liftPlan: "Upper Hypertrophy (Run Block)",
   liftDayA: "Upper A · Press & Row",

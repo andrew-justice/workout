@@ -81,7 +81,9 @@ const MAP = {
   "Dumbbell Hip Thrust": ["glutes", ["hams"]],
   "Single-Leg Hip Thrust": ["glutes", ["hams"]],
   "Single-Leg Glute Bridge": ["glutes", ["hams"]],
+  "Single-Leg Hip Thrust (Dumbbell)": ["glutes", ["hams"]],
   "Side-Lying Hip Abduction": ["glutes", []],
+  "Side-Lying Hip Abduction (Dumbbell)": ["glutes", []],
   "Single-Leg Calf Raise": ["calves", []],
   "Standing Dumbbell Calf Raise": ["calves", []],
   "Wall Tibialis Raise": ["calves", []],
@@ -97,6 +99,19 @@ const MAP = {
   "Stability Ball Rollout": ["core", []],
   "Russian Twist": ["core", []],
   "Dead Bug": ["core", []],
+  // harder versions of the body-weight core moves (2.7, see howto.js LADDERS)
+  "Dead Bug (Straight Legs)": ["core", []],
+  "Dead Bug (Dumbbell)": ["core", []],
+  "Bench Reverse Crunch": ["core", []],
+  "Lying Leg Raise (Straight Legs)": ["core", []],
+  "Bench Leg Raise (Straight Legs)": ["core", []],
+  "Long-Lever Plank": ["core", []],
+  "Weighted Plank": ["core", []],
+  "Side Plank (Top Leg Raised)": ["core", ["glutes"]],
+  "Weighted Side Plank": ["core", []],
+  "Hollow Body Rock": ["core", []],
+  "Plank Shoulder Tap (Feet Together)": ["core", ["delts"]],
+  "Renegade Row (Dumbbell)": ["core", ["back"]],
 };
 
 const ALIASES = {
@@ -160,7 +175,7 @@ export function canon(name) {
 }
 export const isWarmup = (name) => WARMUP_RE.test(name || "");
 /** Held or carried for time rather than counted in reps (the logger's Secs column). */
-export const isTimed = (name) => /\bhold\b|\bcarry\b|\bwall sit\b|^(side )?plank$/i.test(canon(name));
+export const isTimed = (name) => /\bhold\b|\bcarry\b|\bwall sit\b|\bhollow body rock\b|\bplank\b(?!\s+shoulder)/i.test(canon(name));
 
 export function classify(name) {
   if (isWarmup(name)) return { primary: "warmup", secondary: [] };

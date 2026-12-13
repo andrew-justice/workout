@@ -1,10 +1,11 @@
 // session.js — the live lifting logger.
 import { el, clear, toast, haptic, today, uid, fmtNum, sheet, confirmSheet, debounce, emit, weekStart, fmtDur, daysBetween } from "../util.js";
-import { state, activePlans, saveActiveSession } from "../store.js";
+import { state, activePlans, saveActiveSession, savePlans } from "../store.js";
 import { sets as setsDB, kv } from "../db.js";
-import { canon, isWarmup, libraryList, focusGroups, GROUP_LABEL } from "../library.js";
+import { canon, isWarmup, libraryList, focusGroups, GROUP_LABEL, classify, isTimed } from "../library.js";
+import { HOW, swapOptions, levelUp, rungOf, demoUrl } from "../howto.js";
 import { exerciseHistory, nextTarget, computeBests, prKind, e1rm, muscleSets, liftInsights, readiness, setVolume } from "../analytics.js";
-import { equipFor, stepFor } from "../equipment.js";
+import { equipFor, stepFor, snap } from "../equipment.js";
 import { parseRepRange } from "../plans/lift-plans.js";
 import { startRest, stopRest } from "../rest.js";
 import { unlock } from "../audio.js";
@@ -94,8 +95,10 @@ export async function startSession(planName, dayName, { setsOverride = null, pla
       alt = { full: { n, target: tgt }, trim: { n: trimSets(n, level), target: tt } };
     }
     const use = alt ? alt.trim : { n, target: tgt };
+    const lvl = warm ? null : levelUp(it, hist); // a body-weight move that's been mastered: offer the next version
+    if (lvl && use.target) use.target = { ...use.target, text: `Mastered: ${lvl.why}`, up: true };
     return { ...it, warm, open: i === (warm ? 1 : 0) || (i === 1 && day.length > 1 && isWarmup(day[0].exercise)), target: use.target, alt, pr: prs.get(canon(it.exercise)) || null,
-      sets: Array.from({ length: use.n }, () => blankSet(weightStr(use.target, it))) };
+      levelUp: lvl, sets: Array.from({ length: use.n }, () => blankSet(weightStr(use.target, it))) };
   });
   const first = state.activeSession.exercises.findIndex((e) => !e.warm);
   state.activeSession.exercises.forEach((e, i) => { e.open = i === first; });
@@ -178,6 +181,10 @@ function exerciseCard(ex, idx, root) {
   const body = el("div", { class: "ex-body" });
   const note = String(ex.notes || "").replace(/^[A-D][1-3]\s*·\s*/, "");
   if (note) body.appendChild(el("p", { class: "ex-note" }, note));
+  if (!ex.warm) body.appendChild(el("div", { class: "ex-tools" },
+    el("button", { class: "tool-btn", onclick: () => howSheet(ex) }, icon("info"), "How"),
+    el("button", { class: "tool-btn", onclick: () => swapSheet(ex, idx, root) }, icon("swap"), "Swap"),
+    ex.swappedFrom ? el("span", { class: "muted small grow" }, `In for ${ex.swappedFrom} today`) : null));
   if (ex.warm) {
     const s0 = ex.sets[0];
     body.appendChild(el("button", { class: `btn ${s0.done ? "outline" : "accent"} full`, onclick: async () => {
@@ -190,13 +197,19 @@ function exerciseCard(ex, idx, root) {
   }
   const hist = history.get(canon(ex.exercise)) || [];
   const last = hist.at(-1);
+  const timed = isTimed(ex.exercise), bw = hist.length && hist.every((h) => h.sets.every((x) => !(+x.weight > 0)));
   if (last) body.appendChild(el("p", { class: "ex-last" }, el("span", { class: "label-inline" }, "Last"),
-    `${last.sets.map((x) => `${fmtNum(+x.weight)}×${x.reps}`).join("  ")} · ${last.date.slice(5).replace("-", "/")}`));
+    `${last.sets.map((x) => (+x.weight > 0 ? `${fmtNum(+x.weight)}×${x.reps}` : timed ? `${x.reps} s` : `BW×${x.reps}`)).join("  ")} · ${last.date.slice(5).replace("-", "/")}`));
   if (ex.target) body.appendChild(el("p", { class: `ex-target ${ex.target.up ? "up" : ""}` }, el("span", { class: "label-inline" }, "Today"), ex.target.text));
+  if (ex.levelUp && !ex.sets.some((x) => x.done)) body.appendChild(el("div", { class: "ex-level" }, icon("up"),
+    el("span", { class: "grow" }, el("strong", {}, "Next version: "), ex.levelUp.name),
+    el("button", { class: "btn small accent", onclick: () => levelUpSheet(ex, idx, root) }, "Move up")));
   if (ex.pr && !(state.activeSession.ready?.on)) body.appendChild(el("p", { class: "ex-pr" }, icon("trophy"),
     el("span", {}, el("strong", {}, "PR window: "), `${fmtNum(ex.pr.weight)} × ${ex.pr.reps} on the last set beats ${ex.pr.best ? `your ${ex.pr.best} at ${fmtNum(ex.pr.weight)}` : `your best estimated max (${Math.round(ex.pr.bestE1rm)})`}.`)));
-  if (hist.length >= 2) body.appendChild(el("div", { class: "ex-spark" }, sparkline(hist.slice(-8).map((h) => h.e1rm || Math.max(...h.sets.map((x) => (+x.weight || 0) * (1 + Math.min(+x.reps, 20) / 30))))),
-    el("span", { class: "muted small" }, "est. 1RM, last sessions")));
+  // Body-weight and timed moves have no estimated max: chart their total reps or seconds instead.
+  if (hist.length >= 2) body.appendChild(el("div", { class: "ex-spark" }, sparkline(hist.slice(-8).map((h) => (bw || timed ? h.sets.reduce((a, x) => a + (+x.reps || 0), 0)
+    : h.e1rm || Math.max(...h.sets.map((x) => (+x.weight || 0) * (1 + Math.min(+x.reps, 20) / 30)))))),
+    el("span", { class: "muted small" }, timed ? "total seconds, last sessions" : bw ? "total reps, last sessions" : "est. 1RM, last sessions")));
   const range = parseRepRange(ex.targetReps);
   body.appendChild(el("div", { class: "set-head" }, el("span", {}, "#"), el("span", {}, range.unit === "time" ? "Secs" : "Reps"), el("span", {}, "Weight"), el("span", {}, "RPE"), el("span", {})));
   ex.sets.forEach((st, si) => body.appendChild(setRow(ex, st, si, range, root)));
@@ -292,6 +305,82 @@ async function repaint(root) {
   clear(root);
   try { await render(root); } finally { root.style.minHeight = ""; }
   window.scrollTo(0, y);
+}
+
+// ── form help, swaps and harder versions (2.7) ──────────────────────
+function howSheet(ex) {
+  const c = canon(ex.exercise), how = HOW[c], { primary, secondary } = classify(c), pos = rungOf(c);
+  const works = primary && primary !== "warmup" ? `Works the ${GROUP_LABEL[primary]?.toLowerCase() || primary}${secondary.length ? `, plus some ${secondary.map((g) => GROUP_LABEL[g]?.toLowerCase() || g).join(" and ")}` : ""}.` : "";
+  sheet(c, el("div", { class: "stack how" },
+    works ? el("p", { class: "muted small" }, works) : null,
+    how ? el("ol", { class: "how-cues" }, how.cues.map((t) => el("li", {}, t))) : el("p", { class: "muted" }, "No written cues for this one yet; the demo shows the form."),
+    pos ? el("p", { class: "small" }, "Versions, easiest first: ", ...pos.ladder.flatMap((r, i) => [i ? " → " : "", i === pos.i ? el("strong", {}, r.name) : r.name])) : null,
+    el("a", { class: "btn outline full", href: demoUrl(c), target: "_blank", rel: "noopener" }, icon("play"), "Watch a demo")),
+  { actions: [{ label: "Done", kind: "accent" }] });
+}
+
+function swapSheet(ex, idx, root) {
+  const s = state.activeSession;
+  const opts = swapOptions(ex.exercise, s.exercises.map((e) => e.exercise));
+  const done = ex.sets.filter((x) => x.done).length;
+  let ui = null;
+  const list = el("div", { class: "list swap-list" }, opts.map((o) => {
+    const last = history.get(canon(o.name))?.at(-1);
+    const sub = [o.why, last ? `last ${last.sets.map((x) => (+x.weight > 0 ? `${fmtNum(+x.weight)}×${x.reps}` : `${x.reps}`)).join("  ")}` : null].filter(Boolean).join(" · ");
+    return el("button", { class: "list-row swap-row", onclick: async () => { ui?.close(); await doSwap(ex, idx, root, o); } },
+      el("span", { class: "grow" }, el("strong", {}, o.name), sub ? el("span", { class: "muted small block" }, sub) : null), icon("chev"));
+  }));
+  ui = sheet(`Swap ${canon(ex.exercise)}`, el("div", { class: "stack" },
+    el("p", { class: "muted small" }, done ? `For today: your ${done} logged set${done > 1 ? "s" : ""} stay${done > 1 ? "" : "s"} and the rest switch. The plan doesn't change.` : `For today. The plan keeps ${canon(ex.exercise)}.`),
+    opts.length ? list : el("p", {}, "Nothing similar in the library.")), { actions: [{ label: "Cancel", kind: "ghost" }] });
+}
+
+function levelUpSheet(ex, idx, root) {
+  const lv = ex.levelUp;
+  sheet(`Move up to ${lv.name}`, el("div", { class: "stack" },
+    el("p", {}, `You've reached ${lv.why} on ${lv.from}.`),
+    el("p", { class: "muted small" }, `${lv.name}: ${lv.reps}${lv.weight && lv.weight !== "BW" ? ` with ${lv.weight} lb` : ""}. Tap How on it for the form. Too hard? Swap back any time.`)), {
+    actions: [
+      { label: "Just today", kind: "outline", onClick: () => doSwap(ex, idx, root, lv) },
+      { label: "From now on", kind: "accent", onClick: () => doSwap(ex, idx, root, lv, { permanent: true }) },
+    ],
+  });
+}
+
+/** Put `opt` in place of `ex` for today (its logged sets stay); `permanent` also changes the plan. */
+async function doSwap(ex, idx, root, opt, { permanent = false } = {}) {
+  const s = state.activeSession;
+  const name = canon(opt.name), from = canon(ex.exercise);
+  const timed = isTimed(name), wasTimed = isTimed(from);
+  const reps = opt.reps || (timed === wasTimed ? ex.targetReps : timed ? "20-30 s" : "8-12");
+  const cur = parseFloat(ex.sets.find((x) => parseFloat(x.weight) > 0)?.weight) || parseFloat(weightStr(ex.target, ex)) || 0;
+  const eq = equipFor(name);
+  const weight = opt.weight !== undefined ? opt.weight : opt.ratio && cur ? String(eq ? snap(cur * opt.ratio, eq) : Math.max(5, Math.round((cur * opt.ratio) / 5) * 5)) : "";
+  const tag = superTag(ex.notes);
+  const item = { ...ex, exercise: name, targetReps: reps, targetWeight: weight, notes: `${tag ? `${tag} · ` : ""}${permanent ? `Moved up from ${from}.` : `In place of ${from} today.`}` };
+  const hist = history.get(name) || [];
+  const tgt = nextTarget(item, hist, +state.settings.weightIncrement || 5, { equip: eq });
+  const done = ex.sets.filter((x) => x.done);
+  const fresh = { ...item, swappedFrom: permanent ? null : ex.swappedFrom || from, target: tgt, alt: null, pr: null, levelUp: levelUp(item, hist), open: true,
+    sets: Array.from({ length: Math.max(1, ex.sets.length - done.length) }, () => blankSet(weightStr(tgt, item))) };
+  for (const e of s.exercises) e.open = false;
+  if (done.length) { ex.sets = done; s.exercises.splice(idx + 1, 0, fresh); }
+  else s.exercises.splice(idx, 1, fresh);
+  if (permanent) {
+    const plans = activePlans(), day = plans[s.planName]?.[s.dayName];
+    const at = (day || []).findIndex((it) => canon(it.exercise) === from);
+    if (at >= 0) {
+      const days = structuredClone(plans[s.planName]);
+      const old = days[s.dayName][at];
+      days[s.dayName][at] = { ...old, exercise: name, targetReps: opt.reps || old.targetReps, targetWeight: opt.weight ?? old.targetWeight,
+        notes: `${tag ? `${tag} · ` : ""}Moved up from ${from}. ${String(old.notes || "").replace(/^[A-D][1-3]\s*·\s*/, "").replace(/^Moved up from [^.]*\.\s*/, "")}`.trim() };
+      state.planEdits = { ...(state.planEdits || {}), [s.planName]: days };
+      await savePlans();
+    }
+  }
+  await saveActiveSession();
+  toast(permanent ? `${name} from now on` : `${name} for today`);
+  repaint(root);
 }
 
 function addExerciseSheet(root) {

@@ -956,7 +956,7 @@ if (py.status === 0) {
 const zipText = await readFile(zipPath);
 ok(!zipText.includes(Buffer.from("test-secret-not-real")) && !zipText.includes(Buffer.from("ref-1")), "no Strava secret or token in the backup");
 await page.waitForTimeout(300);
-ok(/Last backup just now/i.test(await text()), "Settings shows when the last backup ran");
+ok(/Last CSV backup just now/i.test(await text()), "Settings shows when the last backup ran");
 await page.locator("#data").scrollIntoViewIfNeeded(); await shot("07-settings");
 
 // a brand-new phone: empty storage, restore from the zip
@@ -1163,15 +1163,45 @@ console.log("\n10. Lifting only (a new phone)");
   await shot4("15-lift-only-session");
   await p4.locator(".ex", { hasText: "Side Plank" }).first().locator(".ex-head").click(); await p4.waitForTimeout(250);
   ok(/A1/.test(await t4()) && /A2/.test(await t4()) && /secs/i.test(await p4.locator(".ex", { hasText: "Side Plank" }).first().innerText()), "supersets are tagged and the side plank logs seconds");
-  const logAll4 = async (name) => {
-    for (let k = 0; k < 4; k++) {
-      const card = p4.locator(".ex").filter({ has: p4.locator(".ex-name", { hasText: name }) }).first(); // not a card whose note mentions it
-      if (!(await card.evaluate((n) => n.classList.contains("open")))) { await card.locator(".ex-head").click(); await p4.waitForTimeout(200); }
+  const card4 = (name) => p4.locator(".ex").filter({ has: p4.locator(".ex-name", { hasText: name }) }).first(); // not a card whose note mentions it
+  const open4 = async (name) => { const c = card4(name); if (!(await c.evaluate((n) => n.classList.contains("open")))) { await c.locator(".ex-head").click(); await p4.waitForTimeout(200); } return card4(name); };
+  const logAll4 = async (name, max = 4) => {
+    for (let k = 0; k < max; k++) {
+      const card = await open4(name);
       const btn = card.locator(".check-btn:not(.done)");
       if (!(await btn.count())) break;
       await btn.first().click(); await p4.waitForTimeout(250);
     }
   };
+  const sess4 = () => p4.evaluate(async () => (await import(new URL("js/store.js", location.href).href)).state.activeSession);
+  const planDay4 = (day) => p4.evaluate(async (dn) => (await import(new URL("js/store.js", location.href).href)).activePlans()["Lower Body & Core"][dn].map((it) => it.exercise), day);
+  // 2.7: form help
+  await (await open4("Barbell Hip Thrust")).locator(".tool-btn", { hasText: "How" }).click(); await p4.waitForTimeout(250);
+  const how4 = await p4.locator(".sheet").innerText();
+  const demo4 = await p4.locator(".sheet a", { hasText: "Watch a demo" }).getAttribute("href");
+  ok((await p4.locator(".sheet .how-cues li").count()) >= 3 && /glutes/i.test(how4) && /youtube\.com\/results\?search_query=Barbell%20Hip%20Thrust/.test(demo4 || ""), "How: form cues, the muscles it works and a demo link");
+  if (SHOTS) await p4.locator(".sheet").screenshot({ path: join(OUT, "16-how.png") });
+  await p4.locator(".sheet").getByRole("button", { name: "Done" }).click(); await p4.waitForTimeout(200);
+  // 2.7: swap for today, the plan untouched
+  await (await open4("Dumbbell Reverse Lunge")).locator(".tool-btn", { hasText: "Swap" }).click(); await p4.waitForTimeout(250);
+  const opts4 = await p4.locator(".sheet .swap-row strong").allInnerTexts();
+  ok(opts4.slice(0, 3).join(" | ") === "Dumbbell Step-Up | Bulgarian Split Squat | Walking Lunge (Dumbbell)" && !opts4.includes("Barbell Hip Thrust"), `Swap offers same-muscle moves first: ${opts4.slice(0, 4).join(", ")}`);
+  if (SHOTS) await p4.locator(".sheet").screenshot({ path: join(OUT, "16-swap.png") });
+  await p4.locator(".sheet .swap-row", { hasText: "Dumbbell Step-Up" }).click(); await p4.waitForTimeout(400);
+  const sw4 = await sess4();
+  const at4 = sw4.exercises.findIndex((e) => e.exercise === "Dumbbell Step-Up");
+  ok(at4 === 5 && !sw4.exercises.some((e) => e.exercise === "Dumbbell Reverse Lunge") && sw4.exercises[at4].swappedFrom === "Dumbbell Reverse Lunge" && sw4.exercises[at4].sets.length === 2
+    && (await planDay4("Lower A · Glutes & Hamstrings")).includes("Dumbbell Reverse Lunge") && /In for Dumbbell Reverse Lunge today/.test(await card4("Dumbbell Step-Up").innerText()),
+    "the swap takes the lunge's place for today; the plan keeps the lunge");
+  // a swap after a logged set keeps that set and moves the rest
+  await logAll4("Dumbbell Romanian Deadlift", 1);
+  await (await open4("Dumbbell Romanian Deadlift")).locator(".tool-btn", { hasText: "Swap" }).click(); await p4.waitForTimeout(250);
+  ok(/your 1 logged set stays/.test(await p4.locator(".sheet").innerText()), "the swap sheet says the logged set stays");
+  await p4.locator(".sheet .swap-row", { hasText: "Barbell Romanian Deadlift" }).click(); await p4.waitForTimeout(400);
+  const sw4b = await sess4();
+  const rdl4 = sw4b.exercises.findIndex((e) => e.exercise === "Dumbbell Romanian Deadlift"), bb4 = sw4b.exercises[rdl4 + 1];
+  ok(sw4b.exercises[rdl4].sets.length === 1 && sw4b.exercises[rdl4].sets[0].done && bb4?.exercise === "Barbell Romanian Deadlift" && bb4.sets.length === 1 && bb4.sets[0].weight === "45" && /^B1 · /.test(bb4.notes),
+    `logged set kept; the barbell RDL takes the other set at ${bb4?.sets[0].weight} (20 lb dumbbells × 2.2, on the bar's steps), still B1`);
   await logAll4("Barbell Hip Thrust"); await logAll4("Dead Bug");
   await p4.getByRole("button", { name: "Finish workout" }).click(); await p4.waitForTimeout(500);
   const fin4 = await p4.locator(".sheet").innerText();
@@ -1184,7 +1214,79 @@ console.log("\n10. Lifting only (a new phone)");
     const all = await sets.all();
     return { n: all.length, m: a.muscleSets(all, u.weekStart(u.today()), u.today()) };
   });
-  ok(ws4.n === 4 && ws4.m.glutes === 2 && ws4.m.hams === 1 && ws4.m.core === 2, `4 sets saved: glutes ${ws4.m.glutes}, hamstrings ${ws4.m.hams} (half of each thrust), core ${ws4.m.core}`);
+  ok(ws4.n === 5 && ws4.m.glutes === 2.5 && ws4.m.hams === 2 && ws4.m.core === 2, `5 sets saved: glutes ${ws4.m.glutes}, hamstrings ${ws4.m.hams} (an RDL plus half of each thrust), core ${ws4.m.core}`);
+
+  // 2.7: a mastered body-weight move offers its next version (today's dead bugs at 8/8, and a session before that)
+  await p4.evaluate(async () => {
+    const { sets } = await import(new URL("js/db.js", location.href).href);
+    const u = await import(new URL("js/util.js", location.href).href);
+    const d = u.addDays(u.today(), -9);
+    await sets.bulkAdd([1, 2].map((n) => ({ date: d, workoutName: "Lower A · Glutes & Hamstrings", exercise: "Dead Bug", setNum: n, reps: 8, weight: 0, rpe: null, notes: "", synced: 0, loggedAt: Date.parse(`${d}T18:0${n}:00`) })));
+    const { startSession } = await import(new URL("js/views/session.js", location.href).href);
+    await startSession("Lower Body & Core", "Lower A · Glutes & Hamstrings");
+  });
+  await p4.waitForFunction(() => location.hash === "#lift/session"); await p4.waitForTimeout(600);
+  const lvl4 = await (await open4("Dead Bug")).innerText();
+  ok(/Next version: Dead Bug \(Straight Legs\)/.test(lvl4) && /Mastered/.test(lvl4), "dead bug at the top of its range twice: the next version is offered");
+  if (SHOTS) await card4("Dead Bug").screenshot({ path: join(OUT, "16-level-up.png") });
+  await card4("Dead Bug").getByRole("button", { name: "Move up" }).click(); await p4.waitForTimeout(250);
+  await p4.locator(".sheet").getByRole("button", { name: "From now on" }).click(); await p4.waitForTimeout(500);
+  const up4 = await sess4(), plan4 = await planDay4("Lower A · Glutes & Hamstrings");
+  const nu4 = up4.exercises.find((e) => e.exercise === "Dead Bug (Straight Legs)");
+  ok(nu4 && /^A2 · Moved up from Dead Bug\./.test(nu4.notes) && nu4.targetReps === "8 each" && plan4.includes("Dead Bug (Straight Legs)") && !plan4.includes("Dead Bug"),
+    "From now on: today's session and the plan both move up to the straight-leg dead bug, still A2");
+  await (await open4("Dead Bug (Straight Legs)")).locator(".tool-btn", { hasText: "How" }).click(); await p4.waitForTimeout(250);
+  ok(/Versions, easiest first: Dead Bug → Dead Bug \(Straight Legs\) → Dead Bug \(Dumbbell\)/.test(await p4.locator(".sheet").innerText()), "How shows where it sits among the versions");
+  await p4.locator(".sheet").getByRole("button", { name: "Done" }).click(); await p4.waitForTimeout(200);
+
+  // 2.7: Apple Health only (no Strava): walks count as load, steps get a goal, and an unbacked-up phone is nudged
+  await p4.evaluate(async () => {
+    const { health, kv } = await import(new URL("js/db.js", location.href).href);
+    const u = await import(new URL("js/util.js", location.href).href);
+    const recs = [];
+    for (let i = 20; i >= 0; i--) { const walk = i % 3 === 0; recs.push({ date: u.addDays(u.today(), -i), steps: walk ? 11200 : 5400 + (i % 4) * 300, energy: walk ? 640 : 280 + (i % 4) * 25, rhr: 58, hrv: 45 }); }
+    await health.bulkPut(recs);
+    await kv.set("healthMeta", { at: Date.now(), from: recs[0].date, to: u.today(), days: recs.length, metrics: ["rhr", "hrv", "steps", "energy"] });
+    u.emit("data"); // as a Health paste would: drop the cached data
+  });
+  const ld4 = await p4.evaluate(async () => {
+    const { loadAll } = await import(new URL("js/data.js", location.href).href);
+    const { trainingContext } = await import(new URL("js/insights.js", location.href).href);
+    const { state } = await import(new URL("js/store.js", location.href).href);
+    const u = await import(new URL("js/util.js", location.href).href);
+    const ctx = trainingContext(await loadAll(), state.settings, u.today(), 30);
+    return { fromEnergy: ctx.fromEnergy, walk: ctx.loads.get(u.addDays(u.today(), -3)) || 0, rest: ctx.loads.get(u.addDays(u.today(), -2)) || 0 };
+  });
+  ok(ld4.fromEnergy && ld4.walk > 25 && ld4.rest < 8, `no Strava: a 640-calorie walking day counts ${Math.round(ld4.walk)} load, an ordinary day ${Math.round(ld4.rest)}`);
+  await go4("#today");
+  ok((await p4.locator(".steps-card").count()) === 1 && /Pick a daily step goal/.test(await p4.locator(".steps-card").innerText()), "steps but no goal: Today asks for one");
+  await p4.locator(".steps-card .chip", { hasText: "8,000" }).click(); await p4.waitForTimeout(600);
+  const st4b = await p4.locator(".steps-card").innerText();
+  ok(/11\.2k/.test(st4b) && /of 8,000 ✓/.test(st4b) && /This week/.test(st4b) && (await p4.evaluate(async () => (await import(new URL("js/store.js", location.href).href)).state.settings.stepGoal)) === 8000,
+    "the goal is set: today's 11,200 steps against 8,000, and this week's days at goal");
+  // The week tiles show once the plan is under way: start it a week back for a look, then put it back.
+  const start4 = await p4.evaluate(async () => {
+    const { state, saveSettings } = await import(new URL("js/store.js", location.href).href);
+    const u = await import(new URL("js/util.js", location.href).href);
+    const { resetPlanCache } = await import(new URL("js/plans/run-plan.js", location.href).href);
+    const was = state.settings.programStart;
+    await saveSettings({ programStart: u.addDays(u.weekStart(u.today()), -7) }); resetPlanCache(); u.emit("data");
+    return was;
+  });
+  await go4("#today");
+  const tl4 = (await p4.locator(".tiles").allInnerTexts()).join(" ");
+  ok(/Steps/.test(tl4) && /kcal a day/.test(tl4) && !/Walks/.test(tl4), "the week tiles show steps and active calories instead of Strava walks and runs");
+  await p4.evaluate(async (was) => {
+    const { saveSettings } = await import(new URL("js/store.js", location.href).href);
+    const u = await import(new URL("js/util.js", location.href).href);
+    const { resetPlanCache } = await import(new URL("js/plans/run-plan.js", location.href).href);
+    await saveSettings({ programStart: was }); resetPlanCache(); u.emit("data");
+  }, start4);
+  await go4("#today");
+  ok(/never been backed up/.test(await p4.locator(".backup-card").innerText().catch(() => "")), "a phone with history and no backup gets the backup nudge");
+  if (SHOTS) { await p4.locator(".steps-card").screenshot({ path: join(OUT, "16-steps.png") }); await p4.locator(".backup-card").screenshot({ path: join(OUT, "16-backup.png") }); }
+  await p4.locator(".backup-card").getByRole("button", { name: "Later" }).click(); await p4.waitForTimeout(500);
+  ok((await p4.locator(".backup-card").count()) === 0, "Later puts the nudge away for a week");
 
   await go4("#run");
   const rn4 = await t4();
@@ -1192,6 +1294,7 @@ console.log("\n10. Lifting only (a new phone)");
   await go4("#stats");
   const sx4 = await t4();
   ok(/Lower-body and core hard sets per week/.test(sx4) && !/Form, projected to/.test(sx4) && !/Pull : push/.test(sx4), "Stats: lower-body and core sets, no race-day form, no push:pull");
+  ok(/No Strava on this phone: load is your logged lifts plus Apple Health's active calories/.test(sx4), "Stats says where the load comes from without Strava");
   ok(await fits4(), "Stats (lifting only) fits the phone width");
   await go4("#lab");
   ok(!/What if/.test(await p4.locator(".chips-row.jump").innerText().catch(() => "")) && !(await p4.locator("#whatif").count()), "Lab: no race what-if");
